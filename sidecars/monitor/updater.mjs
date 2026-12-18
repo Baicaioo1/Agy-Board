@@ -23,6 +23,12 @@ const SHA_RE = /^[0-9a-f]{40}$/i;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]{1,64}$/;
 
+export function isHostElectronExe(cmd) {
+  const s = String(cmd || '').trim();
+  if (!s) return false;
+  return /(?:^|[\\/])(?:antigravity|electron)(?:\.exe)?$/i.test(s);
+}
+
 export const UPDATABLE_FILES = [
   'plugin.json',
   'README.md',
@@ -445,22 +451,24 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
         }
       }
 
-      // Preserve working Node.js command; on Windows prefer portable "node" when on PATH
+      // Preserve working Node.js command; never write Antigravity/Electron GUI binary
+      // (without ELECTRON_RUN_AS_NODE=1 injected by the host it launches GUI & exits immediately).
       let existingCmd = '';
       const localSidecarPath = join(PLUGIN_DIR, 'sidecars', 'monitor', 'sidecar.json');
       if (existsSync(localSidecarPath)) {
         try {
           const cur = JSON.parse(readFileSync(localSidecarPath, 'utf8'));
-          if (typeof cur?.command === 'string' && cur.command.trim() && cur.command.trim() !== 'node') {
-            existingCmd = cur.command.trim();
+          const candidate = typeof cur?.command === 'string' ? cur.command.trim() : '';
+          if (candidate && !isHostElectronExe(candidate)) {
+            existingCmd = candidate;
           }
         } catch {}
       }
-      if (process.platform === 'win32') {
-        const whereNode = await execFileAsync('where.exe', ['node'], { timeoutMs: 3000 });
-        parsedSidecar.command = whereNode.ok ? 'node' : (existingCmd || process.execPath);
+      const runningInHostElectron = Boolean(process.versions?.electron) || isHostElectronExe(process.execPath);
+      if (runningInHostElectron || process.platform === 'win32') {
+        parsedSidecar.command = existingCmd || 'node';
       } else {
-        parsedSidecar.command = existingCmd || process.execPath;
+        parsedSidecar.command = existingCmd || process.execPath || 'node';
       }
       fetched.files.set('sidecars/monitor/sidecar.json', Buffer.from(JSON.stringify(parsedSidecar, null, 2) + '\n', 'utf8'));
 

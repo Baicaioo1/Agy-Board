@@ -2,6 +2,10 @@
 
 All notable changes to **Agy-Borad** (`local-usage-monitor` / **本地用量看板**) are documented in this file.
 
+## v2.0.1 — 2026-12-19
+- **Windows Hot-Update & Installer Runtime Fix**: Added `isHostElectronExe()` guard in `sidecars/monitor/updater.mjs` and `install.mjs` so `sidecar.json` `"command"` keeps `"node"` (or any valid standalone Node path) and never writes `Antigravity.exe` / Electron GUI binaries (which exit immediately without host-injected `ELECTRON_RUN_AS_NODE=1` and cause `exited prematurely before becoming ready`); automatically self-heals corrupted `sidecar.json` entries on update.
+- **No-Node Windows Fallback in `install.ps1`**: Falls back to `$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe` with `ELECTRON_RUN_AS_NODE=1` when standalone `node.exe` is not on `PATH`; `install.mjs` also passes `ELECTRON_RUN_AS_NODE=1` during `--check` module syntax verification.
+
 ## v2.0.0 — 2026-12-19
 - **Public Release & Rename**: Renamed repository to public `Baicaioo1/Agy-Borad` (plugin/app display name remains `本地用量看板` / `local-usage-monitor`), with zero-auth public HTTPS hot-update support (`raw.githubusercontent.com` + GitHub REST API) and seamless migration from legacy `local-usage-monitor` installs.
 - **Multi-Layer Frosted-Glass UI Refactor**: Sculpted floating glass header with live status pill and full-width 4-column icon tab bar; moved Overview period selector inside the Overview panel; added ultra-subtle SVG glass grain, recessed glass wells, smooth panel transitions, and cubic-Bezier gradient sparklines.

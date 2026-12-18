@@ -12,7 +12,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p align="center">
-  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.0.0-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.0.0" /></a>
+  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.0.1-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.0.1" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D18-32d583?style=flat-square&logo=node.js&logoColor=white&labelColor=0f172a" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/%E5%A4%96%E9%83%A8%E4%BE%9D%E8%B5%96-0-38c9c0?style=flat-square&labelColor=0f172a" alt="0 Runtime Dependencies" />
   <img src="https://img.shields.io/badge/%E5%90%88%E8%A7%84-%E9%9B%B6%E9%A3%8E%E6%8E%A7%20%C2%B7%20%E9%9B%B6CDP-a78bfa?style=flat-square&labelColor=0f172a" alt="Compliant" />
@@ -168,6 +168,10 @@ node "$env:USERPROFILE\Agy-Borad\install.mjs"
 > 以下记录与顶部徽章、架构图版本号均由 GitHub Actions 在 `plugin.json`、`parser.mjs` 或 `CHANGELOG.md` 变更时自动同步。
 
 <!-- AUTO:RELEASES:START -->
+### v2.0.1 — 2026-12-19
+- **Windows Hot-Update & Installer Runtime Fix**: Added `isHostElectronExe()` guard in `sidecars/monitor/updater.mjs` and `install.mjs` so `sidecar.json` `"command"` keeps `"node"` (or any valid standalone Node path) and never writes `Antigravity.exe` / Electron GUI binaries (which exit immediately without host-injected `ELECTRON_RUN_AS_NODE=1` and cause `exited prematurely before becoming ready`); automatically self-heals corrupted `sidecar.json` entries on update.
+- **No-Node Windows Fallback in `install.ps1`**: Falls back to `$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe` with `ELECTRON_RUN_AS_NODE=1` when standalone `node.exe` is not on `PATH`; `install.mjs` also passes `ELECTRON_RUN_AS_NODE=1` during `--check` module syntax verification.
+
 ### v2.0.0 — 2026-12-19
 - **Public Release & Rename**: Renamed repository to public `Baicaioo1/Agy-Borad` (plugin/app display name remains `本地用量看板` / `local-usage-monitor`), with zero-auth public HTTPS hot-update support (`raw.githubusercontent.com` + GitHub REST API) and seamless migration from legacy `local-usage-monitor` installs.
 - **Multi-Layer Frosted-Glass UI Refactor**: Sculpted floating glass header with live status pill and full-width 4-column icon tab bar; moved Overview period selector inside the Overview panel; added ultra-subtle SVG glass grain, recessed glass wells, smooth panel transitions, and cubic-Bezier gradient sparklines.
@@ -178,9 +182,6 @@ node "$env:USERPROFILE\Agy-Borad\install.mjs"
 
 ### v1.3.2 — 2026-12-19
 - **VisionOS Smoked Frosted-Glass & Deterministic 8-Color Palette**: Introduced deep obsidian ambient mesh with macOS Light Vibrancy acrylic mode and deterministic per-model colors across dual donuts and model tables (eliminating color swaps and error-red confusion).
-
-### v1.3.1 — 2026-12-19
-- **Low-Quota Alert Modal & CSS-Grid Heatmap**: Added smooth 25% / 20% / 15% / 10% / 5% / 0% low-quota alert modal (triggers on Antigravity launch and threshold crossings), replaced SVG heatmap axis labels with crisp fixed `12px` CSS-Grid time labels (`00–04时`–`20–24时`), and hardened startup error handling.
 
 查看完整更新历史 → [CHANGELOG.md](./CHANGELOG.md)
 <!-- AUTO:RELEASES:END -->

@@ -54,7 +54,7 @@ let scanner = null;
 let updater = null;
 let quotaMonitor = null;
 let readInstallMeta = () => ({ repo: '', branch: 'main', installedCommit: '' });
-let readInstalledVersion = () => '2.0.0';
+let readInstalledVersion = () => '2.0.1';
 let readyStarted = false;
 
 function scheduleHardRestart() {

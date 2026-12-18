@@ -1,7 +1,7 @@
 {
   "name": "local-usage-monitor",
   "displayName": "本地用量看板",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Agy-Borad（本地用量看板）：100% 官方合规的 Google Antigravity 烟熏毛玻璃用量、官方实时额度与耗时错误侧边栏插件，支持 macOS / Windows / Linux。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

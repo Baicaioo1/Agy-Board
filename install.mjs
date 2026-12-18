@@ -29,14 +29,16 @@ if (nodeMajor < 18 || (nodeMajor === 18 && nodeMinor < 19) || (nodeMajor === 20 
   console.warn(`[${PLUGIN_NAME}] 警告：当前 Node.js v${process.versions.node} 可能缺少 module.register() 支持，推荐升级至 Node 20.18+ 或 22 LTS。`);
 }
 
+function isHostElectronExe(cmd) {
+  const s = String(cmd || '').trim();
+  if (!s) return false;
+  return /(?:^|[\\/])(?:antigravity|electron)(?:\.exe)?$/i.test(s);
+}
+
 function resolveSidecarNodeCommand() {
-  if (process.platform === 'win32') {
-    try {
-      execFileSync('where.exe', ['node'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
-      return 'node';
-    } catch {
-      return process.execPath;
-    }
+  const runningInHostElectron = Boolean(process.versions?.electron) || isHostElectronExe(process.execPath);
+  if (runningInHostElectron || process.platform === 'win32') {
+    return 'node';
   }
   if (['/usr/bin/node', '/usr/local/bin/node', '/opt/homebrew/bin/node'].includes(process.execPath)) {
     return 'node';
@@ -118,6 +120,7 @@ if (commitSha) console.log(`  当前提交 : ${commitSha.slice(0, 7)}`);
 for (const mod of ['main.mjs', 'parser.mjs', 'updater.mjs']) {
   try {
     execFileSync(process.execPath, ['--check', join(DEST_DIR, 'sidecars', 'monitor', mod)], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 5000,
     });

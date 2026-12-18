@@ -11,8 +11,17 @@
     alerts: 'lum-quota-alerts-v1',
   };
 
-  // Saturated jewel-toned Obsidian palette
-  const PALETTE = ['#3b82f6', '#f59e0b', '#10b981', '#a855f7', '#06b6d4', '#f97316'];
+  // Curated 8-color luxury frosted-glass data palette (zero error-red confusion)
+  const PALETTE = ['#5b8cff', '#f0b856', '#32d583', '#a78bfa', '#38bdf8', '#38c9c0', '#818cf8', '#d4a373'];
+  const modelColorRegistry = new Map();
+
+  function colorForModel(name) {
+    const key = String(name || 'other');
+    if (modelColorRegistry.has(key)) return modelColorRegistry.get(key);
+    const color = PALETTE[modelColorRegistry.size % PALETTE.length];
+    modelColorRegistry.set(key, color);
+    return color;
+  }
   const ALERT_TIERS = [0, 5, 10, 15, 20, 25];
   const RANGE_LABELS = { '5h': '近 5 小时', today: '今日', last7d: '近 7 天', last30d: '近 30 天', allTime: '累计' };
 
@@ -290,9 +299,9 @@
     $('kpi-avg-cost').textContent = `单次均价 ${fmtMoney(s.avgCostUsd)}`;
     $('kpi-cost-sub').textContent = `标准 API 费率 · ${s.conversations} 会话`;
 
-    renderSparkline('spark-requests', s.sparkline.requests, '#3b82f6');
-    renderSparkline('spark-tokens', s.sparkline.tokens, '#10b981');
-    renderSparkline('spark-cost', s.sparkline.cost, '#f59e0b');
+    renderSparkline('spark-requests', s.sparkline.requests, '#5b8cff');
+    renderSparkline('spark-tokens', s.sparkline.tokens, '#32d583');
+    renderSparkline('spark-cost', s.sparkline.cost, '#f0b856');
 
     // Per-Model Data Table
     const modelList = activeModelView === 'family' ? (s.models || []) : (s.exactModels || []);
@@ -316,8 +325,8 @@
       return;
     }
     const maxTok = Math.max(1, list[0].totalTokens || 1);
-    list.forEach((m, idx) => {
-      const color = PALETTE[idx % PALETTE.length];
+    list.forEach((m) => {
+      const color = colorForModel(m.name);
       const row = el('div', 'm-row');
 
       const left = el('div', 'm-name-wrap');
@@ -377,10 +386,10 @@
     const gapLen = sorted.length > 1 ? 2.2 : 0;
     const legend = el('div', 'donut-legend');
 
-    sorted.forEach((m, idx) => {
+    sorted.forEach((m) => {
       const val = metric === 'cost' ? m.estCostUsd : m.totalTokens;
       const frac = val / total;
-      const color = PALETTE[idx % PALETTE.length];
+      const color = colorForModel(m.name);
       const segLen = Math.max(0, frac * circ - gapLen);
 
       if (segLen > 0) {
@@ -520,9 +529,9 @@
         const hCache = (d.cacheReadTokens / total) * totalH;
         const hIn = Math.max(0, totalH - hOut - hCache);
         let curY = padT + innerH;
-        if (hCache > 0.4) { curY -= hCache; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hCache, rx: 1.5, fill: '#14b8a6', opacity: 0.88 })); }
-        if (hIn > 0.4) { curY -= hIn; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hIn, rx: 1.5, fill: '#3b82f6', opacity: 0.94 })); }
-        if (hOut > 0.4) { curY -= hOut; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hOut, rx: 1.5, fill: '#f59e0b', opacity: 0.96 })); }
+        if (hCache > 0.4) { curY -= hCache; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hCache, rx: 1.5, fill: '#38c9c0', opacity: 0.86 })); }
+        if (hIn > 0.4) { curY -= hIn; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hIn, rx: 1.5, fill: '#5b8cff', opacity: 0.94 })); }
+        if (hOut > 0.4) { curY -= hOut; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hOut, rx: 1.5, fill: '#f0b856', opacity: 0.96 })); }
       } else {
         g.appendChild(svgEl('rect', { x, y: padT + innerH - 2, width: barW, height: 2, rx: 1, fill: 'var(--heat-0)' }));
       }
@@ -631,11 +640,11 @@
       wrap.appendChild(el('div', 'empty-note', '该窗口内暂无模型调用'));
       return;
     }
-    models.slice(0, 6).forEach((m, i) => {
+    models.slice(0, 6).forEach((m) => {
       const row = el('div', 'c-row');
       const left = el('div', 'c-row-left');
       const dot = el('span', 'dot');
-      dot.style.background = PALETTE[i % PALETTE.length];
+      dot.style.background = colorForModel(m.name);
       left.appendChild(dot);
       left.appendChild(el('span', 'c-row-name', m.name));
       row.appendChild(left);
@@ -650,7 +659,7 @@
 
   function quotaToneColor(remPct, fallbackColor) {
     if (remPct <= 10) return '#f43f5e';
-    if (remPct <= 25) return '#f59e0b';
+    if (remPct <= 25) return '#f0b856';
     return fallbackColor;
   }
 
@@ -758,8 +767,8 @@
       const tileItems = [];
       for (const p of pools) {
         const shortName = p.id === 'gemini' ? 'Gemini' : 'Claude / GPT';
-        if (p.bucket5h) tileItems.push({ poolId: p.id, title: `${shortName} · 5小时`, bucket: p.bucket5h, color: '#3b82f6' });
-        if (p.bucketWeekly) tileItems.push({ poolId: p.id, title: `${shortName} · 周额度`, bucket: p.bucketWeekly, color: '#10b981' });
+        if (p.bucket5h) tileItems.push({ poolId: p.id, title: `${shortName} · 5小时`, bucket: p.bucket5h, color: '#5b8cff' });
+        if (p.bucketWeekly) tileItems.push({ poolId: p.id, title: `${shortName} · 周额度`, bucket: p.bucketWeekly, color: '#32d583' });
       }
 
       for (const item of tileItems) {
@@ -796,8 +805,8 @@
       const pool = pools.find((p) => p.id === activePool) || pools[0];
       $('q5-title').textContent = `${pool.name} · 5 小时`;
       $('q7-title').textContent = `${pool.name} · 周额度`;
-      if (pool.bucket5h) renderQuotaBucketCard('q5', pool.bucket5h, data.generatedAt, '#3b82f6', true);
-      if (pool.bucketWeekly) renderQuotaBucketCard('q7', pool.bucketWeekly, data.generatedAt, '#10b981', false);
+      if (pool.bucket5h) renderQuotaBucketCard('q5', pool.bucket5h, data.generatedAt, '#5b8cff', true);
+      if (pool.bucketWeekly) renderQuotaBucketCard('q7', pool.bucketWeekly, data.generatedAt, '#32d583', false);
       return;
     }
 
@@ -836,13 +845,13 @@
     $('q7-turns').textContent = String(w7.turns);
     $('q5-peak').textContent = `历史 5h 峰值 ${fmtTokens(w5.historicalPeakTokens)} (${fmtMoney(w5.historicalPeakCostUsd)})`;
     $('q7-peak').textContent = `历史 7 天峰值 ${fmtTokens(w7.historicalPeakTokens)} (${fmtMoney(w7.historicalPeakCostUsd)})`;
-    renderQuotaRing('q5-ring', est5Tok > 0 ? (w5.totalTokens / est5Tok) * 100 : 0, '较峰值', '#3b82f6');
-    renderQuotaRing('q7-ring', est7Tok > 0 ? (w7.totalTokens / est7Tok) * 100 : 0, '较峰值', '#10b981');
-    renderSimpleDarkBars('q5-chart', w5.slices || [], 'label', 'tokens', '#3b82f6', (it) => ({
+    renderQuotaRing('q5-ring', est5Tok > 0 ? (w5.totalTokens / est5Tok) * 100 : 0, '较峰值', '#5b8cff');
+    renderQuotaRing('q7-ring', est7Tok > 0 ? (w7.totalTokens / est7Tok) * 100 : 0, '较峰值', '#32d583');
+    renderSimpleDarkBars('q5-chart', w5.slices || [], 'label', 'tokens', '#5b8cff', (it) => ({
       title: `${it.label}（15 分钟）`,
       lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
     }));
-    renderSimpleDarkBars('q7-chart', w7.daily || [], 'label', 'tokens', '#10b981', (it) => ({
+    renderSimpleDarkBars('q7-chart', w7.daily || [], 'label', 'tokens', '#32d583', (it) => ({
       title: `${it.label}`,
       lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
     }));
@@ -901,7 +910,7 @@
     if (pts.length >= 2) {
       const lineD = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
       svg.appendChild(svgEl('path', {
-        d: lineD, fill: 'none', stroke: '#3b82f6', 'stroke-width': 2,
+        d: lineD, fill: 'none', stroke: '#5b8cff', 'stroke-width': 2,
         'stroke-linejoin': 'round', 'stroke-linecap': 'round',
       }));
     }
@@ -911,7 +920,7 @@
       const dot = svgEl('circle', {
         cx: x.toFixed(1), cy: y.toFixed(1),
         r: isCp ? 4 : (pts.length <= 24 ? 2.6 : 1.9),
-        fill: isCp ? '#f59e0b' : '#60a5fa',
+        fill: isCp ? '#f0b856' : '#82abff',
         class: 'svg-hit',
       });
       bindTooltip(dot, `第 ${p.turn} 轮${isCp ? ' · 压缩后' : ''}`, [
@@ -1035,7 +1044,7 @@
       const fill = el('div', 'thin-bar-fill');
       const pct = activeSort === 'lastActivityMs' ? c.tokenShareAll * 100 : ((c[activeSort] || 0) / maxMetric) * 100;
       fill.style.width = `${Math.max(2, Math.min(100, pct)).toFixed(1)}%`;
-      fill.style.background = '#3b82f6';
+      fill.style.background = '#5b8cff';
       bar.appendChild(fill);
       main.appendChild(bar);
 
@@ -1104,14 +1113,14 @@
       const reqH = h.requests > 0 ? Math.max(2.5, (h.requests / maxReq) * innerH) : 1.5;
       g.appendChild(svgEl('rect', {
         x: cx - barW / 2, y: padT + innerH - reqH, width: barW, height: reqH, rx: 1.8,
-        fill: h.requests > 0 ? '#3b82f6' : 'var(--heat-0)',
+        fill: h.requests > 0 ? '#5b8cff' : 'var(--heat-0)',
         opacity: h.requests > 0 ? 0.88 : 1,
       }));
       if (h.totalErrors > 0) {
         const errH = Math.max(3, (h.totalErrors / maxReq) * innerH);
         g.appendChild(svgEl('rect', {
           x: cx - barW / 2, y: padT + innerH - errH, width: barW, height: errH, rx: 1.8,
-          fill: '#f43f5e', opacity: 0.96,
+          fill: '#ff647c', opacity: 0.96,
         }));
       }
       g.appendChild(svgEl('rect', { x: padL + slotW * i, y: padT, width: slotW, height: innerH, fill: 'transparent' }));
@@ -1242,7 +1251,7 @@
     }
 
     // Daily Error Bars
-    renderSimpleDarkBars('daily-err-chart', te.dailyErrors || [], 'short', 'total', '#f43f5e', (it) => ({
+    renderSimpleDarkBars('daily-err-chart', te.dailyErrors || [], 'short', 'total', '#ff647c', (it) => ({
       title: `${it.date} 错误统计`,
       lines: [`总计: ${it.total} 次`, `响应失败 ${it.responseErrors} · 重试异常 ${it.retries}`],
     }));
@@ -1350,7 +1359,7 @@
       const bar = el('div', 'alert-item-bar');
       const fill = el('div', 'alert-item-fill');
       fill.style.width = '0%';
-      fill.style.background = item.tier === 0 ? '#f43f5e' : (isCrit ? '#f43f5e' : '#f59e0b');
+      fill.style.background = item.tier === 0 ? '#f43f5e' : (isCrit ? '#ff647c' : '#f0b856');
       bar.appendChild(fill);
       card.appendChild(bar);
 

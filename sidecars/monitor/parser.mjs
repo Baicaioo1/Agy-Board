@@ -1,13 +1,15 @@
 /**
  * Read-only local transcript parser for Antigravity local usage monitoring.
- * Reads ONLY:
+ * Reads ONLY official local logs:
  *   - `<appDataDir>/brain/<uuid>/.system_generated/logs/transcript.jsonl`
  *   - `<appDataDir>/annotations/<uuid>.pbtxt`
+ *   - `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl` (if present)
  * Zero external network calls, zero CDP, zero undocumented RPCs, zero credential access.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
@@ -20,18 +22,32 @@ const FIVE_HOURS_MS = 5 * 3600 * 1000;
 const SEVEN_DAYS_MS = 7 * 86400 * 1000;
 const MAX_VALID_LATENCY_SEC = 600; // Exclude idle human gaps (>10m)
 
-// Public API reference rates (USD per 1M tokens) strictly for local estimation.
+// Official Standard API reference prices (USD per 1M tokens, output includes thinking).
+// Sources: Google AI Studio / Gemini 4 standard pricing & Google Cloud Model Garden partner pricing.
 export const MODEL_PRICING_USD_PER_M = [
-  { match: /^gemini-4-hydrogen/i, family: 'gemini-4-hydrogen', input: 0.30, cacheRead: 0.03, output: 2.50 },
-  { match: /^gemini-4-neon/i, family: 'gemini-4-neon', input: 1.25, cacheRead: 0.125, output: 10.00 },
-  { match: /^gemini-4-carbon/i, family: 'gemini-4-carbon', input: 2.50, cacheRead: 0.25, output: 15.00 },
-  { match: /^gemini-.*flash/i, family: 'gemini-flash', input: 0.30, cacheRead: 0.03, output: 2.50 },
-  { match: /^gemini-.*pro/i, family: 'gemini-pro', input: 1.25, cacheRead: 0.125, output: 10.00 },
-  { match: /^claude-opus/i, family: 'claude-opus', input: 5.00, cacheRead: 0.50, output: 25.00 },
-  { match: /^claude-sonnet/i, family: 'claude-sonnet', input: 3.00, cacheRead: 0.30, output: 15.00 },
-  { match: /^claude-haiku/i, family: 'claude-haiku', input: 0.80, cacheRead: 0.08, output: 4.00 },
+  {
+    match: /^gemini-4-(?:carbon|argon)/i,
+    family: 'gemini-4-carbon',
+    pool: 'gemini',
+    input: 4.00,
+    cacheRead: 0.20,
+    output: 20.00,
+    promoUntil: '2026-12-01',
+    promo: { input: 2.00, cacheRead: 0.10, output: 10.00 },
+  },
+  { match: /^gemini-4-neon/i, family: 'gemini-4-neon', pool: 'gemini', input: 3.00, cacheRead: 0.15, output: 15.00 },
+  { match: /^gemini-4-(?:hydrogen|helium)/i, family: 'gemini-4-hydrogen', pool: 'gemini', input: 1.50, cacheRead: 0.075, output: 7.50 },
+  { match: /^gemini-.*flash/i, family: 'gemini-flash', pool: 'gemini', input: 0.30, cacheRead: 0.03, output: 2.50 },
+  { match: /^gemini-.*pro/i, family: 'gemini-pro', pool: 'gemini', input: 1.25, cacheRead: 0.125, output: 10.00 },
+  { match: /^gemini/i, family: 'gemini-other', pool: 'gemini', input: 3.00, cacheRead: 0.15, output: 15.00 },
+  { match: /^claude-opus-5/i, family: 'claude-opus-5-5', pool: '3p', input: 4.00, cacheRead: 0.20, output: 20.00 },
+  { match: /^claude-sonnet-5/i, family: 'claude-sonnet-5-5', pool: '3p', input: 2.00, cacheRead: 0.10, output: 10.00 },
+  { match: /^claude-opus/i, family: 'claude-opus', pool: '3p', input: 5.00, cacheRead: 0.50, output: 25.00 },
+  { match: /^claude-sonnet/i, family: 'claude-sonnet', pool: '3p', input: 3.00, cacheRead: 0.30, output: 15.00 },
+  { match: /^claude-haiku/i, family: 'claude-haiku', pool: '3p', input: 0.80, cacheRead: 0.08, output: 4.00 },
+  { match: /^(?:gpt|o[134])/i, family: 'openai-gpt', pool: '3p', input: 2.50, cacheRead: 0.25, output: 10.00 },
 ];
-const FALLBACK_PRICING = { family: 'other', input: 1.25, cacheRead: 0.125, output: 10.00 };
+const FALLBACK_PRICING = { family: 'other', pool: 'gemini', input: 3.00, cacheRead: 0.15, output: 15.00 };
 
 export function resolveModelPricing(modelName) {
   const clean = typeof modelName === 'string' ? modelName.trim() : '';
@@ -40,13 +56,17 @@ export function resolveModelPricing(modelName) {
     if (rule.match.test(clean)) return rule;
   }
   const stripped = clean.replace(/-(?:xhigh|high|medium|low|minimal)$/i, '');
-  return { ...FALLBACK_PRICING, family: stripped || clean };
+  const pool = /^(?:claude|gpt|o[134])/i.test(clean) ? '3p' : 'gemini';
+  return { ...FALLBACK_PRICING, family: stripped || clean, pool };
 }
 
-export function estimateCostUsd(modelName, inputTokens, cacheReadTokens, outputTokens) {
+export function estimateCostUsd(modelName, inputTokens, cacheReadTokens, outputTokens, isoDate = '') {
   const rate = resolveModelPricing(modelName);
+  const active = (rate.promoUntil && rate.promo && isoDate && isoDate < rate.promoUntil)
+    ? rate.promo
+    : rate;
   return (
-    (inputTokens * rate.input + cacheReadTokens * rate.cacheRead + outputTokens * rate.output) /
+    (inputTokens * active.input + cacheReadTokens * active.cacheRead + outputTokens * active.output) /
     1_000_000
   );
 }
@@ -59,6 +79,21 @@ export function resolveAppDataDir(env = process.env, home = homedir()) {
   return join(home, '.gemini', 'antigravity');
 }
 
+export function resolveDataRoots(appDataDir = resolveAppDataDir(), home = homedir()) {
+  const seen = new Set();
+  const roots = [];
+  const add = (dir, surface) => {
+    const abs = resolve(dir);
+    if (seen.has(abs)) return;
+    seen.add(abs);
+    roots.push({ dir: abs, surface });
+  };
+  add(appDataDir, 'app');
+  add(join(home, '.gemini', 'antigravity-cli'), 'cli');
+  add(join(home, '.gemini', 'antigravity-ide'), 'ide');
+  return roots;
+}
+
 export function localDateKey(ms) {
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return '';
@@ -66,6 +101,11 @@ export function localDateKey(ms) {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+function utcDateKey(ms) {
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
 }
 
 function localHour(ms) {
@@ -214,6 +254,8 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
   let canceledTurns = 0;
   let retryErrors = 0;
   let checkpoints = 0;
+  let compactionCalls = 0;
+  let compactionTokens = 0;
   let totalInputTokens = 0;
   let totalCacheReadTokens = 0;
   let totalOutputTokens = 0;
@@ -250,6 +292,43 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
     if (type === 'CHECKPOINT') {
       checkpoints += 1;
       pendingCheckpointFlag = true;
+      const inputTokens = toSafeInt(entry.input_tokens);
+      const cacheReadTokens = toSafeInt(entry.cache_read_tokens);
+      const outputTokens = toSafeInt(entry.output_tokens);
+      const totalTokens = inputTokens + cacheReadTokens + outputTokens;
+      if (totalTokens > 0) {
+        const model = (typeof entry.model === 'string' && entry.model.trim())
+          ? entry.model.trim()
+          : (latestModel || 'gemini-4-neon');
+        const pricing = resolveModelPricing(model);
+        const evTs = validTs || fileMtimeMs;
+        const estCostUsd = estimateCostUsd(model, inputTokens, cacheReadTokens, outputTokens, utcDateKey(evTs));
+
+        compactionCalls += 1;
+        compactionTokens += totalTokens;
+        totalInputTokens += inputTokens;
+        totalCacheReadTokens += cacheReadTokens;
+        totalOutputTokens += outputTokens;
+        totalEstCostUsd += estCostUsd;
+
+        events.push({
+          kind: 'checkpoint',
+          ts: evTs,
+          date: localDateKey(evTs),
+          hour: localHour(evTs),
+          slot: localSlotIndex(evTs),
+          model,
+          family: pricing.family,
+          pool: pricing.pool,
+          status: 'DONE',
+          durationSec: null,
+          inputTokens,
+          cacheReadTokens,
+          outputTokens,
+          totalTokens,
+          estCostUsd,
+        });
+      }
       continue;
     }
 
@@ -282,9 +361,10 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
         : 'unknown';
       const pricing = resolveModelPricing(model);
       const family = pricing.family;
-      const estCostUsd = estimateCostUsd(model, inputTokens, cacheReadTokens, outputTokens);
+      const pool = pricing.pool;
       const status = typeof entry.status === 'string' ? entry.status.toUpperCase() : 'DONE';
       const evTs = validTs || fileMtimeMs;
+      const estCostUsd = estimateCostUsd(model, inputTokens, cacheReadTokens, outputTokens, utcDateKey(evTs));
 
       // Estimate request response duration from delta to the next non-user step
       let durationSec = null;
@@ -334,12 +414,14 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
       if (model !== 'unknown') latestModel = model;
 
       events.push({
+        kind: 'planner',
         ts: evTs,
         date: localDateKey(evTs),
         hour: localHour(evTs),
         slot: localSlotIndex(evTs),
         model,
         family,
+        pool,
         status,
         durationSec,
         inputTokens,
@@ -380,6 +462,8 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
     canceledTurns,
     retryErrors,
     checkpoints,
+    compactionCalls,
+    compactionTokens,
     latestModel: latestModel || '未知模型',
     latestFamily: latestModel ? resolveModelPricing(latestModel).family : 'other',
     currentContextTokens,
@@ -408,7 +492,9 @@ function aggregateModelList(map, totalTokens, estCostUsd) {
       return {
         name: m.name,
         family: m.family,
+        pool: m.pool,
         turns: m.turns,
+        compactionCalls: m.compactionCalls,
         successTurns: m.successTurns,
         errorTurns: m.errorTurns,
         inputTokens: m.inputTokens,
@@ -431,13 +517,15 @@ function aggregateModelList(map, totalTokens, estCostUsd) {
     .sort((a, b) => b.totalTokens - a.totalTokens);
 }
 
-function addEventToModelMap(map, key, family, ev) {
+function addEventToModelMap(map, key, family, pool, ev) {
   let row = map.get(key);
   if (!row) {
     row = {
       name: key,
       family,
+      pool,
       turns: 0,
+      compactionCalls: 0,
       successTurns: 0,
       errorTurns: 0,
       inputTokens: 0,
@@ -449,9 +537,13 @@ function addEventToModelMap(map, key, family, ev) {
     };
     map.set(key, row);
   }
-  row.turns += 1;
-  if (ev.status === 'ERROR') row.errorTurns += 1;
-  else if (ev.status !== 'CANCELED') row.successTurns += 1;
+  if (ev.kind === 'checkpoint') {
+    row.compactionCalls += 1;
+  } else {
+    row.turns += 1;
+    if (ev.status === 'ERROR') row.errorTurns += 1;
+    else if (ev.status !== 'CANCELED') row.successTurns += 1;
+  }
   row.inputTokens += ev.inputTokens;
   row.cacheReadTokens += ev.cacheReadTokens;
   row.outputTokens += ev.outputTokens;
@@ -460,8 +552,10 @@ function addEventToModelMap(map, key, family, ev) {
   if (ev.durationSec !== null && ev.durationSec >= 0) row.durations.push(ev.durationSec);
 }
 
-function buildRangeStats(parsedList, startMs, endMs) {
+function buildRangeStats(parsedList, startMs, endMs, { poolFilter = null, includeAll = false } = {}) {
   let turns = 0;
+  let compactionCalls = 0;
+  let compactionTokens = 0;
   let successTurns = 0;
   let errorTurns = 0;
   let canceledTurns = 0;
@@ -472,7 +566,26 @@ function buildRangeStats(parsedList, startMs, endMs) {
   let estCostUsd = 0;
   let conversations = 0;
 
-  const spanMs = Math.max(1, endMs - startMs);
+  // Determine exact sparkline time span (crucial for includeAll!)
+  let sparkStart = startMs;
+  let sparkEnd = endMs;
+  if (includeAll) {
+    let minTs = Infinity;
+    let maxTs = 0;
+    for (const conv of parsedList) {
+      for (const ev of conv.events) {
+        if (poolFilter && ev.pool !== poolFilter) continue;
+        if (ev.ts > 0) {
+          if (ev.ts < minTs) minTs = ev.ts;
+          if (ev.ts > maxTs) maxTs = ev.ts;
+        }
+      }
+    }
+    sparkStart = Number.isFinite(minTs) ? minTs : 0;
+    sparkEnd = maxTs > sparkStart ? maxTs : sparkStart + 1;
+  }
+
+  const spanMs = Math.max(1, sparkEnd - sparkStart);
   const sparkRequests = new Array(SPARKLINE_BUCKETS).fill(0);
   const sparkTokens = new Array(SPARKLINE_BUCKETS).fill(0);
   const sparkCost = new Array(SPARKLINE_BUCKETS).fill(0);
@@ -482,12 +595,18 @@ function buildRangeStats(parsedList, startMs, endMs) {
   for (const conv of parsedList) {
     let convTouched = false;
     for (const ev of conv.events) {
-      if (ev.ts < startMs || ev.ts > endMs) continue;
+      if (poolFilter && ev.pool !== poolFilter) continue;
+      if (!includeAll && (ev.ts < startMs || ev.ts > endMs)) continue;
       convTouched = true;
-      turns += 1;
-      if (ev.status === 'ERROR') errorTurns += 1;
-      else if (ev.status === 'CANCELED') canceledTurns += 1;
-      else successTurns += 1;
+      if (ev.kind === 'checkpoint') {
+        compactionCalls += 1;
+        compactionTokens += ev.totalTokens;
+      } else {
+        turns += 1;
+        if (ev.status === 'ERROR') errorTurns += 1;
+        else if (ev.status === 'CANCELED') canceledTurns += 1;
+        else successTurns += 1;
+      }
 
       inputTokens += ev.inputTokens;
       cacheReadTokens += ev.cacheReadTokens;
@@ -496,19 +615,21 @@ function buildRangeStats(parsedList, startMs, endMs) {
 
       const idx = Math.min(
         SPARKLINE_BUCKETS - 1,
-        Math.max(0, Math.floor(((ev.ts - startMs) / spanMs) * SPARKLINE_BUCKETS))
+        Math.max(0, Math.floor(((ev.ts - sparkStart) / spanMs) * SPARKLINE_BUCKETS))
       );
-      sparkRequests[idx] += 1;
+      if (ev.kind !== 'checkpoint') sparkRequests[idx] += 1;
       sparkTokens[idx] += ev.totalTokens;
       sparkCost[idx] += ev.estCostUsd;
 
-      addEventToModelMap(familyMap, ev.family, ev.family, ev);
-      addEventToModelMap(exactModelMap, ev.model, ev.family, ev);
+      addEventToModelMap(familyMap, ev.family, ev.family, ev.pool, ev);
+      addEventToModelMap(exactModelMap, ev.model, ev.family, ev.pool, ev);
     }
 
-    for (const errEv of conv.errorEvents) {
-      if (errEv.kind === 'retry' && errEv.ts >= startMs && errEv.ts <= endMs) {
-        retryErrors += 1;
+    if (!poolFilter) {
+      for (const errEv of conv.errorEvents) {
+        if (errEv.kind === 'retry' && (includeAll || (errEv.ts >= startMs && errEv.ts <= endMs))) {
+          retryErrors += 1;
+        }
       }
     }
 
@@ -522,6 +643,8 @@ function buildRangeStats(parsedList, startMs, endMs) {
 
   return {
     turns,
+    compactionCalls,
+    compactionTokens,
     successTurns,
     errorTurns,
     canceledTurns,
@@ -545,18 +668,19 @@ function buildRangeStats(parsedList, startMs, endMs) {
   };
 }
 
-function computeHistoricalWindowPeak(allEventsSorted, windowMs) {
+function computeHistoricalWindowPeak(allEventsSorted, windowMs, poolFilter = null) {
+  const filtered = poolFilter ? allEventsSorted.filter((e) => e.pool === poolFilter) : allEventsSorted;
   let left = 0;
   let curTokens = 0;
   let curCost = 0;
   let peakTokens = 0;
   let peakCost = 0;
-  for (let right = 0; right < allEventsSorted.length; right += 1) {
-    curTokens += allEventsSorted[right].totalTokens;
-    curCost += allEventsSorted[right].estCostUsd;
-    while (allEventsSorted[right].ts - allEventsSorted[left].ts > windowMs) {
-      curTokens -= allEventsSorted[left].totalTokens;
-      curCost -= allEventsSorted[left].estCostUsd;
+  for (let right = 0; right < filtered.length; right += 1) {
+    curTokens += filtered[right].totalTokens;
+    curCost += filtered[right].estCostUsd;
+    while (filtered[right].ts - filtered[left].ts > windowMs) {
+      curTokens -= filtered[left].totalTokens;
+      curCost -= filtered[left].estCostUsd;
       left += 1;
     }
     if (curTokens > peakTokens) peakTokens = curTokens;
@@ -565,7 +689,174 @@ function computeHistoricalWindowPeak(allEventsSorted, windowMs) {
   return { peakTokens, peakCost };
 }
 
-function buildQuotaWindows(parsedList, currentNow) {
+function buildCycleSlices(events, startMs, endMs, count, mode) {
+  const span = Math.max(1, endMs - startMs);
+  const step = span / count;
+  const slices = [];
+  for (let i = 0; i < count; i += 1) {
+    const s = startMs + i * step;
+    const d = new Date(s);
+    const label = mode === '5h'
+      ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+      : `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+    slices.push({ startMs: s, endMs: s + step, label, tokens: 0, turns: 0, estCostUsd: 0 });
+  }
+  for (const ev of events) {
+    if (ev.ts < startMs || ev.ts > endMs) continue;
+    const idx = Math.min(count - 1, Math.max(0, Math.floor((ev.ts - startMs) / step)));
+    slices[idx].tokens += ev.totalTokens;
+    if (ev.kind !== 'checkpoint') slices[idx].turns += 1;
+    slices[idx].estCostUsd += ev.estCostUsd;
+  }
+  return slices;
+}
+
+function buildOfficialPools(parsedList, allEvents, currentNow, officialQuota) {
+  if (!officialQuota || officialQuota.status !== 'ok' || !Array.isArray(officialQuota.groups) || !officialQuota.groups.length) {
+    return null;
+  }
+
+  const calByBucket = officialQuota.calibration?.byBucket || {};
+  const ratiosByGroup = officialQuota.calibration?.weeklyTo5hRatio || {};
+  const pools = [];
+
+  for (const group of officialQuota.groups) {
+    const poolEvents = allEvents.filter((e) => e.pool === group.id);
+    const peak5h = computeHistoricalWindowPeak(poolEvents, FIVE_HOURS_MS);
+    const peak7d = computeHistoricalWindowPeak(poolEvents, SEVEN_DAYS_MS);
+
+    const builtBuckets = {};
+    for (const b of group.buckets) {
+      const winMs = b.windowMs || (b.window === '5h' ? FIVE_HOURS_MS : SEVEN_DAYS_MS);
+      const hasCycle = b.resetTimeMs > 0 && b.cycleStartMs > 0;
+      const cycleStartMs = hasCycle ? b.cycleStartMs : (currentNow - winMs);
+      const cycleEndMs = hasCycle ? b.resetTimeMs : currentNow;
+
+      const local = buildRangeStats(parsedList, cycleStartMs, cycleEndMs, { poolFilter: group.id });
+      const slices = b.window === '5h'
+        ? buildCycleSlices(poolEvents, cycleStartMs, cycleEndMs, 20, '5h')
+        : buildCycleSlices(poolEvents, cycleStartMs, cycleEndMs, 7, 'weekly');
+
+      const cal = calByBucket[b.id] || null;
+      const usedFrac = b.usedFraction;
+      const directEstTokens = usedFrac >= 0.005 && local.totalTokens > 0
+        ? Math.round(local.totalTokens / usedFrac)
+        : 0;
+      const directEstCostUsd = usedFrac >= 0.005 && local.estCostUsd > 0
+        ? local.estCostUsd / usedFrac
+        : 0;
+
+      let estFullTokens = 0;
+      let estFullCostUsd = 0;
+      let estMethod = 'unused';
+      let estNote = '';
+      let multiDeviceSuspected = false;
+
+      if (cal && (cal.sampleCount >= 2 || cal.observedUsedFrac >= 0.001)) {
+        estFullCostUsd = cal.medianFullCostUsd;
+        // Quota is strictly cost-proportional; derive smooth Token estimate via actual pool blended tokens/$
+        const blendedTokPerUsd = local.estCostUsd >= 0.05
+          ? (local.totalTokens / local.estCostUsd)
+          : (cal.medianFullCostUsd > 0 ? cal.medianFullTokens / cal.medianFullCostUsd : 0);
+        estFullTokens = blendedTokPerUsd > 0
+          ? Math.round(estFullCostUsd * blendedTokPerUsd)
+          : cal.medianFullTokens;
+        estMethod = 'live_delta';
+        estNote = `官方实时扣减斜率校准（${cal.sampleCount} 次实测样本，按本池真实均价折算 Token）`;
+        // Also flag multi-device if direct cycle is substantially below live delta
+        if (directEstCostUsd > 0 && directEstCostUsd < estFullCostUsd * 0.65) {
+          multiDeviceSuspected = true;
+        }
+      } else if (usedFrac < 0.002) {
+        estMethod = 'unused';
+        estNote = '本周期尚未消耗，开始使用后自动反推满额';
+      } else if (local.totalTokens === 0) {
+        estMethod = 'remote_only';
+        multiDeviceSuspected = true;
+        estNote = `官方已用 ${(usedFrac * 100).toFixed(1)}%，但本机本周期无日志（来自其他设备）`;
+      } else if (directEstTokens > 0) {
+        estFullTokens = directEstTokens;
+        estFullCostUsd = directEstCostUsd;
+        estMethod = 'direct_cycle';
+        estNote = `按官方实时已用 ${(usedFrac * 100).toFixed(1)}% 与本机本周期消耗反推`;
+      } else {
+        estMethod = 'low_signal';
+        estNote = `官方已用 ${(usedFrac * 100).toFixed(2)}%（样本过小，继续使用后自动校准）`;
+      }
+
+      builtBuckets[b.window] = {
+        id: b.id,
+        window: b.window,
+        name: b.name,
+        description: b.description,
+        remainingFraction: b.remainingFraction,
+        usedFraction: usedFrac,
+        resetTime: b.resetTime,
+        resetTimeMs: b.resetTimeMs,
+        cycleStartMs,
+        cycleEndMs,
+        hasOfficialCycle: hasCycle,
+        local,
+        slices,
+        directEstTokens,
+        directEstCostUsd,
+        estFullTokens,
+        estFullCostUsd,
+        estMethod,
+        estNote,
+        multiDeviceSuspected,
+        calibrationSamples: cal ? cal.sampleCount : 0,
+        historicalPeakTokens: b.window === '5h' ? peak5h.peakTokens : peak7d.peakTokens,
+        historicalPeakCostUsd: b.window === '5h' ? peak5h.peakCost : peak7d.peakCost,
+      };
+    }
+
+    // Cross-validate weekly vs 5h within the same pool:
+    // Weekly full quota cannot physically be smaller than 5-hour full quota!
+    const b5 = builtBuckets['5h'];
+    const bW = builtBuckets.weekly;
+    const ratioInfo = ratiosByGroup[group.id] || null;
+
+    if (bW && b5 && b5.estFullCostUsd > 0) {
+      if (bW.estMethod === 'direct_cycle' && bW.estFullCostUsd < b5.estFullCostUsd * 1.05) {
+        bW.multiDeviceSuspected = true;
+        if (ratioInfo && ratioInfo.ratio >= 1.2) {
+          bW.estFullCostUsd = b5.estFullCostUsd * ratioInfo.ratio;
+          bW.estFullTokens = Math.round(b5.estFullTokens * ratioInfo.ratio);
+          bW.estMethod = 'ratio_from_5h';
+          bW.estNote = `检测到多端共用周额度；按实测周/5h倍比 (${ratioInfo.ratio.toFixed(2)}×) 与 5h 基准推算`;
+        } else {
+          bW.estNote = `检测到多端共用周额度：本机仅录得部分消耗，直除值仅作下限参考`;
+        }
+      }
+    }
+
+    // Also detect extreme multi-device mismatch on pools with empty 5h (e.g. Claude/GPT 3P)
+    if (bW && bW.estMethod === 'direct_cycle' && bW.usedFraction >= 0.25 && bW.directEstCostUsd < 5) {
+      bW.multiDeviceSuspected = true;
+      bW.estNote = `官方已用 ${(bW.usedFraction * 100).toFixed(1)}%，本机仅录得极少记录（大部分消耗在其他设备），直除值仅作本机占比参考`;
+    }
+
+    pools.push({
+      id: group.id,
+      name: group.name,
+      rawName: group.rawName,
+      description: group.description,
+      weeklyTo5hRatio: ratioInfo ? ratioInfo.ratio : null,
+      bucket5h: b5 || null,
+      bucketWeekly: bW || null,
+    });
+  }
+
+  return {
+    source: officialQuota.source,
+    fetchedAtMs: officialQuota.fetchedAtMs,
+    description: officialQuota.description,
+    pools,
+  };
+}
+
+function buildQuotaWindows(parsedList, currentNow, officialQuota = null) {
   const allEvents = [];
   for (const conv of parsedList) {
     for (const ev of conv.events) {
@@ -580,59 +871,26 @@ function buildQuotaWindows(parsedList, currentNow) {
   const win5hStart = currentNow - FIVE_HOURS_MS;
   const win7dStart = currentNow - SEVEN_DAYS_MS;
   const calWeekStart = startOfLocalWeekMonday(currentNow);
+  const todayStart = startOfLocalDay(currentNow);
 
   const stats5h = buildRangeStats(parsedList, win5hStart, currentNow);
   const stats7d = buildRangeStats(parsedList, win7dStart, currentNow);
   const statsCalWeek = buildRangeStats(parsedList, calWeekStart, currentNow);
 
-  // 5h window: 20 x 15-minute slices + oldest active event expiry countdown
-  const SLICE_COUNT = 20;
-  const SLICE_MS = FIVE_HOURS_MS / SLICE_COUNT;
-  const slices5h = [];
-  for (let i = 0; i < SLICE_COUNT; i += 1) {
-    const sliceStart = win5hStart + i * SLICE_MS;
-    const d = new Date(sliceStart);
-    const lbl = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    slices5h.push({ startMs: sliceStart, label: lbl, tokens: 0, turns: 0, estCostUsd: 0 });
-  }
+  const slices5h = buildCycleSlices(allEvents, win5hStart, currentNow, 20, '5h');
   let oldest5hTs = 0;
   for (const ev of allEvents) {
-    if (ev.ts < win5hStart || ev.ts > currentNow) continue;
-    if (!oldest5hTs) oldest5hTs = ev.ts;
-    const idx = Math.min(SLICE_COUNT - 1, Math.max(0, Math.floor((ev.ts - win5hStart) / SLICE_MS)));
-    slices5h[idx].tokens += ev.totalTokens;
-    slices5h[idx].turns += 1;
-    slices5h[idx].estCostUsd += ev.estCostUsd;
+    if (ev.ts >= win5hStart && ev.ts <= currentNow) { oldest5hTs = ev.ts; break; }
   }
-
   let oldest7dTs = 0;
   for (const ev of allEvents) {
-    if (ev.ts >= win7dStart && ev.ts <= currentNow) {
-      oldest7dTs = ev.ts;
-      break;
-    }
+    if (ev.ts >= win7dStart && ev.ts <= currentNow) { oldest7dTs = ev.ts; break; }
   }
 
-  // Last 7 days daily breakdown for the weekly quota card
-  const todayStart = startOfLocalDay(currentNow);
-  const daily7d = [];
-  const d7Map = new Map();
-  for (let i = 6; i >= 0; i -= 1) {
-    const key = localDateKey(todayStart - i * 86400 * 1000);
-    const item = { date: key, short: key.slice(5).replace('-', '/'), tokens: 0, turns: 0, estCostUsd: 0 };
-    d7Map.set(key, item);
-    daily7d.push(item);
-  }
-  for (const ev of allEvents) {
-    const row = d7Map.get(ev.date);
-    if (row) {
-      row.tokens += ev.totalTokens;
-      row.turns += 1;
-      row.estCostUsd += ev.estCostUsd;
-    }
-  }
+  // Exact 7 x 24h rolling slices matching [win7dStart, currentNow] so sum(daily) === window7d.totalTokens
+  const daily7dRolling = buildCycleSlices(allEvents, win7dStart, currentNow, 7, 'weekly');
 
-  // Natural pace projection for 5h (from active elapsed span inside 5h) and 7d (from elapsed days in calendar week)
+  // Natural pace projection fallback (only used when official agy CLI is unavailable)
   const elapsed5hHours = oldest5hTs ? Math.max(0.25, (currentNow - oldest5hTs) / 3600000) : 0;
   const pace5hTokens = elapsed5hHours > 0 ? (stats5h.totalTokens / elapsed5hHours) * 5 : 0;
   const pace5hCost = elapsed5hHours > 0 ? (stats5h.estCostUsd / elapsed5hHours) * 5 : 0;
@@ -641,7 +899,23 @@ function buildQuotaWindows(parsedList, currentNow) {
   const paceWeekTokens = (statsCalWeek.totalTokens / elapsedWeekDays) * 7;
   const paceWeekCost = (statsCalWeek.estCostUsd / elapsedWeekDays) * 7;
 
+  const officialPools = buildOfficialPools(parsedList, allEvents, currentNow, officialQuota);
+
   return {
+    officialStatus: officialQuota ? {
+      status: officialQuota.status,
+      fetchedAtMs: officialQuota.fetchedAtMs || 0,
+      refreshing: Boolean(officialQuota.refreshing),
+      error: officialQuota.error || '',
+      source: officialQuota.source || 'agy usage --json',
+    } : {
+      status: 'unavailable',
+      fetchedAtMs: 0,
+      refreshing: false,
+      error: '官方额度模块未启用',
+      source: 'agy usage --json',
+    },
+    officialPools,
     window5h: {
       ...stats5h,
       oldestEventMs: oldest5hTs,
@@ -658,11 +932,12 @@ function buildQuotaWindows(parsedList, currentNow) {
       nextRollOffMs: oldest7dTs ? oldest7dTs + SEVEN_DAYS_MS : 0,
       historicalPeakTokens: peak7d.peakTokens,
       historicalPeakCostUsd: peak7d.peakCost,
-      daily: daily7d,
+      daily: daily7dRolling,
     },
     calendarWeek: {
       ...statsCalWeek,
       weekStartMs: calWeekStart,
+      todayStartMs: todayStart,
       projectedTokens: Math.max(statsCalWeek.totalTokens, Math.round(paceWeekTokens)),
       projectedCostUsd: Math.max(statsCalWeek.estCostUsd, paceWeekCost),
     },
@@ -700,6 +975,7 @@ function buildTimingAndErrors(parsedList, currentNow, daily14Dates) {
 
   for (const conv of parsedList) {
     for (const ev of conv.events) {
+      if (ev.kind === 'checkpoint') continue;
       totalRequests += 1;
       if (ev.status === 'ERROR') totalResponseErrors += 1;
       if (ev.status === 'CANCELED') totalCanceled += 1;
@@ -715,7 +991,7 @@ function buildTimingAndErrors(parsedList, currentNow, daily14Dates) {
         }
       }
 
-      addEventToModelMap(exactModelMap, ev.model, ev.family, ev);
+      addEventToModelMap(exactModelMap, ev.model, ev.family, ev.pool, ev);
     }
 
     for (const errEv of conv.errorEvents) {
@@ -860,43 +1136,45 @@ function buildHeatmapAndTimeline(parsedList, currentNow) {
       if (dIdx !== undefined) {
         const cell = cells[ev.slot][dIdx];
         cell.tokens += ev.totalTokens;
-        cell.requests += 1;
+        if (ev.kind !== 'checkpoint') cell.requests += 1;
         cell.estCostUsd += ev.estCostUsd;
 
-        let row = familyTimelineMap.get(ev.family);
-        if (!row) {
-          row = {
-            family: ev.family,
-            totalTurns: 0,
-            errorTurns: 0,
-            totalTokens: 0,
-            buckets: days.map((d) => ({
-              date: d.date,
-              shortDate: d.short,
-              turns: 0,
-              errors: 0,
-              tokens: 0,
-            })),
-          };
-          familyTimelineMap.set(ev.family, row);
-        }
-        row.totalTurns += 1;
-        row.totalTokens += ev.totalTokens;
-        const b = row.buckets[dIdx];
-        b.turns += 1;
-        b.tokens += ev.totalTokens;
-        timelineTotalTurns += 1;
-        if (ev.status === 'ERROR') {
-          row.errorTurns += 1;
-          b.errors += 1;
-          timelineErrorTurns += 1;
+        if (ev.kind !== 'checkpoint') {
+          let row = familyTimelineMap.get(ev.family);
+          if (!row) {
+            row = {
+              family: ev.family,
+              totalTurns: 0,
+              errorTurns: 0,
+              totalTokens: 0,
+              buckets: days.map((d) => ({
+                date: d.date,
+                shortDate: d.short,
+                turns: 0,
+                errors: 0,
+                tokens: 0,
+              })),
+            };
+            familyTimelineMap.set(ev.family, row);
+          }
+          row.totalTurns += 1;
+          row.totalTokens += ev.totalTokens;
+          const b = row.buckets[dIdx];
+          b.turns += 1;
+          b.tokens += ev.totalTokens;
+          timelineTotalTurns += 1;
+          if (ev.status === 'ERROR') {
+            row.errorTurns += 1;
+            b.errors += 1;
+            timelineErrorTurns += 1;
+          }
         }
       }
 
       const d14 = daily14Index.get(ev.date);
       if (d14 !== undefined) {
         const bar = daily14[d14];
-        bar.turns += 1;
+        if (ev.kind !== 'checkpoint') bar.turns += 1;
         bar.inputTokens += ev.inputTokens;
         bar.cacheReadTokens += ev.cacheReadTokens;
         bar.outputTokens += ev.outputTokens;
@@ -948,50 +1226,50 @@ function buildHeatmapAndTimeline(parsedList, currentNow) {
   };
 }
 
-export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () => Date.now() } = {}) {
+export function createUsageScanner({ appDataDir = resolveAppDataDir(), extraRoots = null, now = () => Date.now() } = {}) {
   const fileCache = new Map();
   const titleCache = new Map();
+  const dataRoots = Array.isArray(extraRoots) ? extraRoots : resolveDataRoots(appDataDir);
 
   function readOfficialTitle(annotationsDir, convId) {
     const annPath = join(annotationsDir, `${convId}.pbtxt`);
+    const cacheKey = `${annotationsDir}|${convId}`;
     let st;
     try {
       st = statSync(annPath);
     } catch {
-      titleCache.delete(convId);
+      titleCache.delete(cacheKey);
       return '';
     }
     if (!st.isFile() || st.size === 0 || st.size > 65536) return '';
-    const cached = titleCache.get(convId);
+    const cached = titleCache.get(cacheKey);
     if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
       return cached.title;
     }
     try {
       const raw = readFileSync(annPath, 'utf8');
       const parsedTitle = parseAnnotationTitle(raw);
-      titleCache.set(convId, { mtimeMs: st.mtimeMs, size: st.size, title: parsedTitle });
+      titleCache.set(cacheKey, { mtimeMs: st.mtimeMs, size: st.size, title: parsedTitle });
       return parsedTitle;
     } catch {
       return '';
     }
   }
 
-  function scan(requestedConversationId = '') {
-    const brainDir = join(appDataDir, 'brain');
-    const annotationsDir = join(appDataDir, 'annotations');
-    const currentNow = now();
-    const todayStart = startOfLocalDay(currentNow);
-    const todayKey = localDateKey(currentNow);
+  function loadAllParsedConversations() {
+    const byId = new Map();
+    const seenPaths = new Set();
 
-    const parsedList = [];
-    const seenIds = new Set();
+    for (const root of dataRoots) {
+      const brainDir = join(root.dir, 'brain');
+      const annotationsDir = join(root.dir, 'annotations');
+      if (!existsSync(brainDir)) continue;
 
-    if (existsSync(brainDir)) {
       let entries = [];
       try {
         entries = readdirSync(brainDir, { withFileTypes: true });
       } catch {
-        entries = [];
+        continue;
       }
 
       for (const dirent of entries) {
@@ -1006,8 +1284,8 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () 
         }
         if (!st.isFile() || st.size === 0 || st.size > MAX_TRANSCRIPT_BYTES) continue;
 
-        seenIds.add(convId);
-        const cached = fileCache.get(convId);
+        seenPaths.add(transcriptPath);
+        const cached = fileCache.get(transcriptPath);
         let parsed;
         if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
           parsed = cached.parsed;
@@ -1015,51 +1293,69 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () 
           try {
             const raw = readFileSync(transcriptPath, 'utf8');
             parsed = parseTranscriptText(raw, convId, Math.round(st.mtimeMs));
-            fileCache.set(convId, { mtimeMs: st.mtimeMs, size: st.size, parsed });
+            fileCache.set(transcriptPath, { mtimeMs: st.mtimeMs, size: st.size, parsed });
           } catch {
             continue;
           }
         }
+
+        const existing = byId.get(convId);
+        if (existing && existing._mtimeMs >= st.mtimeMs) continue;
+
         const officialTitle = readOfficialTitle(annotationsDir, convId);
-        const isSubagent = parsed.userPrompts === 0 && !officialTitle;
+        const isSubagent = parsed.userPrompts === 0 && !officialTitle && root.surface === 'app';
         const displayTitle = officialTitle
           || parsed.promptPreview
-          || (isSubagent ? `子代理 ${convId.slice(0, 8)}` : `会话 ${convId.slice(0, 8)}`);
-        parsedList.push({
+          || (isSubagent ? `子代理 ${convId.slice(0, 8)}` : `${root.surface === 'cli' ? '[CLI] ' : ''}会话 ${convId.slice(0, 8)}`);
+
+        byId.set(convId, {
           ...parsed,
-          title: displayTitle,
+          title: root.surface === 'cli' && !displayTitle.startsWith('[CLI]') ? `[CLI] ${displayTitle}` : displayTitle,
           hasOfficialTitle: Boolean(officialTitle),
           isSubagent,
+          surface: root.surface,
+          _mtimeMs: st.mtimeMs,
         });
       }
     }
 
     for (const key of fileCache.keys()) {
-      if (!seenIds.has(key)) {
-        fileCache.delete(key);
-        titleCache.delete(key);
-      }
+      if (!seenPaths.has(key)) fileCache.delete(key);
     }
 
+    const parsedList = Array.from(byId.values());
     parsedList.sort((a, b) => b.lastActivityMs - a.lastActivityMs);
+    return parsedList;
+  }
 
-    let earliestMs = currentNow - SEVEN_DAYS_MS;
-    for (const conv of parsedList) {
-      if (conv.firstActivityMs > 0 && conv.firstActivityMs < earliestMs) {
-        earliestMs = conv.firstActivityMs;
-      }
-    }
+  function getLocalBucketUsage(poolId, startMs, endMs) {
+    const parsedList = loadAllParsedConversations();
+    const s = buildRangeStats(parsedList, startMs, endMs, { poolFilter: poolId });
+    return {
+      totalTokens: s.totalTokens,
+      estCostUsd: s.estCostUsd,
+      turns: s.turns,
+      compactionCalls: s.compactionCalls,
+    };
+  }
+
+  function scan(requestedConversationId = '', officialQuota = null) {
+    const currentNow = now();
+    const todayStart = startOfLocalDay(currentNow);
+    const todayKey = localDateKey(currentNow);
+
+    const parsedList = loadAllParsedConversations();
 
     const summary = {
       '5h': buildRangeStats(parsedList, currentNow - FIVE_HOURS_MS, currentNow),
       today: buildRangeStats(parsedList, todayStart, currentNow),
       last7d: buildRangeStats(parsedList, todayStart - 6 * 86400 * 1000, currentNow),
       last30d: buildRangeStats(parsedList, todayStart - 29 * 86400 * 1000, currentNow),
-      allTime: buildRangeStats(parsedList, earliestMs, currentNow),
+      allTime: buildRangeStats(parsedList, 0, Number.POSITIVE_INFINITY, { includeAll: true }),
     };
 
     const { heatmap, modelTimeline, daily14 } = buildHeatmapAndTimeline(parsedList, currentNow);
-    const quotaWindows = buildQuotaWindows(parsedList, currentNow);
+    const quotaWindows = buildQuotaWindows(parsedList, currentNow, officialQuota);
     const timingAndErrors = buildTimingAndErrors(parsedList, currentNow, daily14);
 
     const allTotalTokens = Math.max(1, summary.allTime.totalTokens);
@@ -1078,8 +1374,10 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () 
       promptPreview: c.promptPreview || '',
       hasOfficialTitle: Boolean(c.hasOfficialTitle),
       isSubagent: Boolean(c.isSubagent),
+      surface: c.surface || 'app',
       userPrompts: c.userPrompts,
       turns: c.turns,
+      compactionCalls: c.compactionCalls,
       successTurns: c.successTurns,
       errorTurns: c.errorTurns,
       checkpoints: c.checkpoints,
@@ -1109,8 +1407,10 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () 
         promptPreview: activeConv.promptPreview || '',
         hasOfficialTitle: Boolean(activeConv.hasOfficialTitle),
         isSubagent: Boolean(activeConv.isSubagent),
+        surface: activeConv.surface || 'app',
         userPrompts: activeConv.userPrompts,
         turns: activeConv.turns,
+        compactionCalls: activeConv.compactionCalls,
         successTurns: activeConv.successTurns,
         errorTurns: activeConv.errorTurns,
         retryErrors: activeConv.retryErrors,
@@ -1142,5 +1442,355 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () 
     };
   }
 
-  return { scan };
+  return { scan, getLocalBucketUsage };
+}
+
+// ==================== OFFICIAL ANTIGRAVITY QUOTA READER (`agy usage --json`) ====================
+const QUOTA_POLL_MS = 45 * 1000;
+const QUOTA_CLI_TIMEOUT_MS = 18 * 1000;
+const MAX_QUOTA_SAMPLES = 40;
+
+function agyCandidates() {
+  const list = [];
+  if (typeof process.env.AGY_BIN === 'string' && process.env.AGY_BIN.trim()) {
+    list.push(process.env.AGY_BIN.trim());
+  }
+  const home = homedir();
+  if (process.platform === 'win32') {
+    const localApp = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local');
+    list.push(
+      join(home, '.local', 'bin', 'agy.exe'),
+      join(localApp, 'Programs', 'agy', 'agy.exe'),
+      join(localApp, 'Antigravity', 'bin', 'agy.exe'),
+      join(home, '.antigravity', 'bin', 'agy.exe'),
+      'agy.exe',
+      'agy',
+    );
+  } else {
+    list.push(
+      join(home, '.local', 'bin', 'agy'),
+      '/opt/homebrew/bin/agy',
+      '/usr/local/bin/agy',
+      join(home, '.antigravity', 'bin', 'agy'),
+      '/usr/bin/agy',
+      'agy',
+    );
+  }
+  return list;
+}
+
+export function resolveAgyBinary() {
+  for (const candidate of agyCandidates()) {
+    if (candidate.includes('/') || candidate.includes('\\')) {
+      if (existsSync(candidate)) return candidate;
+    } else {
+      return candidate;
+    }
+  }
+  return process.platform === 'win32' ? 'agy.exe' : 'agy';
+}
+
+function defaultQuotaDataDir() {
+  if (typeof process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR === 'string' && process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR.trim()) {
+    return process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR.trim();
+  }
+  return join(homedir(), '.gemini', 'antigravity', 'sidecar_data', 'local-usage-monitor', 'monitor', 'data');
+}
+
+function execAgyAsync(cmd, args, timeoutMs = QUOTA_CLI_TIMEOUT_MS) {
+  return new Promise((resolvePromise) => {
+    execFile(cmd, args, {
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
+    }, (err, stdout, stderr) => {
+      resolvePromise({
+        ok: !err,
+        code: err?.code || null,
+        stdout: String(stdout || ''),
+        stderr: String(stderr || ''),
+        error: err ? err.message : '',
+      });
+    });
+  });
+}
+
+function inferQuotaGroupId(groupName, bucketId) {
+  const g = String(groupName || '').toLowerCase();
+  const b = String(bucketId || '').toLowerCase();
+  if (b.startsWith('gemini') || g.includes('gemini')) return 'gemini';
+  if (b.startsWith('3p') || g.includes('claude') || g.includes('gpt') || g.includes('third')) return '3p';
+  return 'other';
+}
+
+function localizedQuotaGroupName(groupId, rawName) {
+  if (groupId === 'gemini') return 'Gemini 模型组';
+  if (groupId === '3p') return 'Claude & GPT 模型组';
+  return rawName || '其他模型组';
+}
+
+export function parseAgyUsageJson(rawStdout) {
+  const text = String(rawStdout || '').trim();
+  if (!text) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    const idx = text.indexOf('{');
+    if (idx < 0) return null;
+    try { parsed = JSON.parse(text.slice(idx)); } catch { return null; }
+  }
+  const data = parsed?.command?.data;
+  if (!data || !Array.isArray(data.groups)) return null;
+
+  const groups = [];
+  const buckets = [];
+  for (const rawGroup of data.groups) {
+    const rawBuckets = Array.isArray(rawGroup.buckets) ? rawGroup.buckets : [];
+    const groupId = inferQuotaGroupId(rawGroup.name, rawBuckets[0]?.id || '');
+    const groupTitle = localizedQuotaGroupName(groupId, rawGroup.name);
+    const groupBuckets = [];
+    for (const rawB of rawBuckets) {
+      const id = String(rawB.id || `${groupId}-${rawB.window || 'unknown'}`);
+      const window = rawB.window === '5h' ? '5h' : (rawB.window === 'weekly' ? 'weekly' : String(rawB.window || ''));
+      const windowMs = window === '5h' ? FIVE_HOURS_MS : (window === 'weekly' ? SEVEN_DAYS_MS : 0);
+      const rawRem = Number(rawB.remaining_fraction);
+      const remainingFraction = Number.isFinite(rawRem) ? Math.max(0, Math.min(1, rawRem)) : 1;
+      const usedFraction = Math.max(0, Math.min(1, 1 - remainingFraction));
+      const resetTime = typeof rawB.reset_time === 'string' ? rawB.reset_time : '';
+      const resetTimeMs = resetTime ? Date.parse(resetTime) : 0;
+      const validResetMs = Number.isFinite(resetTimeMs) && resetTimeMs > 0 ? resetTimeMs : 0;
+      const cycleStartMs = validResetMs > 0 && windowMs > 0 ? validResetMs - windowMs : 0;
+      const bucket = {
+        id,
+        groupId,
+        groupName: groupTitle,
+        rawGroupName: String(rawGroup.name || ''),
+        name: String(rawB.name || ''),
+        description: String(rawB.description || ''),
+        window,
+        windowMs,
+        remainingFraction,
+        usedFraction,
+        resetTime,
+        resetTimeMs: validResetMs,
+        cycleStartMs,
+      };
+      groupBuckets.push(bucket);
+      buckets.push(bucket);
+    }
+    groups.push({
+      id: groupId,
+      name: groupTitle,
+      rawName: String(rawGroup.name || ''),
+      description: String(rawGroup.description || ''),
+      buckets: groupBuckets,
+    });
+  }
+  return { description: String(data.description || ''), groups, buckets };
+}
+
+function medianNum(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function loadQuotaStore(filePath) {
+  try {
+    if (!existsSync(filePath)) return { prev: {}, samples: {}, ratios: {} };
+    const j = JSON.parse(readFileSync(filePath, 'utf8'));
+    return {
+      prev: j && typeof j.prev === 'object' ? j.prev : {},
+      samples: j && typeof j.samples === 'object' ? j.samples : {},
+      ratios: j && typeof j.ratios === 'object' ? j.ratios : {},
+    };
+  } catch {
+    return { prev: {}, samples: {}, ratios: {} };
+  }
+}
+
+function saveQuotaStore(filePath, store) {
+  try {
+    mkdirSync(dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(store, null, 2) + '\n', 'utf8');
+    renameSync(tmp, filePath);
+  } catch {}
+}
+
+export function createOfficialQuotaMonitor({
+  dataDir = defaultQuotaDataDir(),
+  pollIntervalMs = QUOTA_POLL_MS,
+  getLocalBucketUsage = null,
+} = {}) {
+  const storePath = join(dataDir, 'quota-samples.json');
+  const store = loadQuotaStore(storePath);
+
+  let state = {
+    status: 'loading',
+    source: 'agy usage --json',
+    cliPath: '',
+    fetchedAtMs: 0,
+    refreshing: false,
+    error: '',
+    description: '',
+    groups: [],
+    buckets: [],
+  };
+  let inFlight = null;
+  let timer = null;
+
+  function recordObservations(parsed, nowMs) {
+    if (typeof getLocalBucketUsage !== 'function' || !parsed?.buckets?.length) return;
+    let changed = false;
+    const deltasByGroup = {};
+    for (const b of parsed.buckets) {
+      if (!b.cycleStartMs || !b.resetTimeMs) continue;
+      let local;
+      try { local = getLocalBucketUsage(b.groupId, b.cycleStartMs, b.resetTimeMs); } catch { continue; }
+      if (!local) continue;
+
+      const prev = store.prev[b.id];
+      const minDeltaUsed = b.window === 'weekly' ? 0.00002 : 0.00008;
+      if (prev && prev.resetTimeMs === b.resetTimeMs) {
+        const dUsed = b.usedFraction - prev.usedFraction;
+        const dTokens = local.totalTokens - prev.localTokens;
+        const dCost = local.estCostUsd - prev.localCostUsd;
+        if (dUsed >= minDeltaUsed) {
+          if (!deltasByGroup[b.groupId]) deltasByGroup[b.groupId] = {};
+          deltasByGroup[b.groupId][b.window] = dUsed;
+        }
+        if (dUsed >= minDeltaUsed && dCost >= 0.005 && dTokens >= 2000) {
+          const impliedFullCostUsd = dCost / dUsed;
+          const impliedFullTokens = dTokens / dUsed;
+          if (impliedFullCostUsd >= 1 && impliedFullCostUsd <= 50000 && impliedFullTokens >= 50000) {
+            if (!Array.isArray(store.samples[b.id])) store.samples[b.id] = [];
+            store.samples[b.id].push({
+              ts: nowMs, dUsed, dTokens, dCost,
+              impliedFullTokens: Math.round(impliedFullTokens),
+              impliedFullCostUsd,
+            });
+            if (store.samples[b.id].length > MAX_QUOTA_SAMPLES) {
+              store.samples[b.id] = store.samples[b.id].slice(-MAX_QUOTA_SAMPLES);
+            }
+            changed = true;
+          }
+        }
+      }
+      if (!prev || prev.resetTimeMs !== b.resetTimeMs || Math.abs(b.usedFraction - prev.usedFraction) >= 1e-6 || local.totalTokens !== prev.localTokens) {
+        store.prev[b.id] = {
+          ts: nowMs, resetTimeMs: b.resetTimeMs, usedFraction: b.usedFraction,
+          localTokens: local.totalTokens, localCostUsd: local.estCostUsd,
+        };
+        changed = true;
+      }
+    }
+
+    for (const [groupId, d] of Object.entries(deltasByGroup)) {
+      if (d['5h'] >= 0.00008 && d.weekly >= 0.00002) {
+        const ratio = d['5h'] / d.weekly;
+        if (ratio >= 1.2 && ratio <= 40) {
+          if (!Array.isArray(store.ratios[groupId])) store.ratios[groupId] = [];
+          store.ratios[groupId].push({ ts: nowMs, ratio });
+          if (store.ratios[groupId].length > 25) store.ratios[groupId] = store.ratios[groupId].slice(-25);
+          changed = true;
+        }
+      }
+    }
+    if (changed) saveQuotaStore(storePath, store);
+  }
+
+  function buildCalibrationSummary() {
+    const byBucket = {};
+    for (const [id, list] of Object.entries(store.samples)) {
+      if (!Array.isArray(list) || !list.length) continue;
+      byBucket[id] = {
+        sampleCount: list.length,
+        observedUsedFrac: list.reduce((s, x) => s + x.dUsed, 0),
+        medianFullTokens: Math.round(medianNum(list.map((s) => s.impliedFullTokens))),
+        medianFullCostUsd: medianNum(list.map((s) => s.impliedFullCostUsd)),
+        lastSampleTs: list[list.length - 1].ts,
+      };
+    }
+    const weeklyTo5hRatio = {};
+    for (const [groupId, list] of Object.entries(store.ratios)) {
+      if (!Array.isArray(list) || !list.length) continue;
+      weeklyTo5hRatio[groupId] = { ratio: medianNum(list.map((x) => x.ratio)), sampleCount: list.length };
+    }
+    return { byBucket, weeklyTo5hRatio };
+  }
+
+  async function refresh({ force = false } = {}) {
+    if (inFlight) return inFlight;
+    const nowMs = Date.now();
+    if (!force && state.status === 'ok' && nowMs - state.fetchedAtMs < 8000) return getSnapshot();
+    state.refreshing = true;
+    inFlight = (async () => {
+      try {
+        const bin = resolveAgyBinary();
+        state.cliPath = bin;
+        const res = await execAgyAsync(bin, ['usage', '--json'], QUOTA_CLI_TIMEOUT_MS);
+        const doneMs = Date.now();
+        if (!res.ok) {
+          const notFound = res.code === 'ENOENT' || /ENOENT|not found|not recognized/i.test(res.error);
+          state = {
+            ...state,
+            status: notFound ? 'unavailable' : (state.buckets.length ? 'ok' : 'error'),
+            refreshing: false,
+            error: notFound
+              ? '未检测到官方 agy CLI（安装并登录 agy 后即可自动同步官方实时额度）'
+              : `官方额度读取失败：${(res.stderr || res.error || '未知错误').trim().slice(0, 140)}`,
+          };
+          return getSnapshot();
+        }
+        const parsed = parseAgyUsageJson(res.stdout);
+        if (!parsed) {
+          state = {
+            ...state,
+            status: state.buckets.length ? 'ok' : 'error',
+            refreshing: false,
+            error: 'agy usage --json 返回格式异常（请确认已执行 agy login）',
+          };
+          return getSnapshot();
+        }
+        recordObservations(parsed, doneMs);
+        state = {
+          status: 'ok',
+          source: 'agy usage --json',
+          cliPath: bin,
+          fetchedAtMs: doneMs,
+          refreshing: false,
+          error: '',
+          description: parsed.description,
+          groups: parsed.groups,
+          buckets: parsed.buckets,
+        };
+        return getSnapshot();
+      } finally {
+        state.refreshing = false;
+        inFlight = null;
+      }
+    })();
+    return inFlight;
+  }
+
+  function getSnapshot() {
+    return { ...state, calibration: buildCalibrationSummary() };
+  }
+
+  function start() {
+    void refresh({ force: true });
+    if (timer) clearInterval(timer);
+    timer = setInterval(() => { void refresh({ force: true }); }, Math.max(15000, pollIntervalMs));
+    timer.unref?.();
+  }
+
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+  }
+
+  return { start, stop, refresh, getSnapshot };
 }

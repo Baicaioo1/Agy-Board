@@ -3,12 +3,11 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const POLL_MS = 5000;
-  const CNY_RATE = 7.25;
+  const CNY_RATE = 7.20;
   const STORAGE_KEYS = {
     theme: 'lum-obsidian-theme',
     currency: 'lum-currency',
-    cal5h: 'lum-cal-5h-rem',
-    cal7d: 'lum-cal-7d-rem',
+    pool: 'lum-quota-pool',
   };
 
   // Obsidian Prism restrained high-craft dark palette
@@ -20,7 +19,7 @@
   let activeModelView = 'exact';
   let activeHeatMetric = 'tokens';
   let activeBarDays = 14;
-  let activeWeekMode = 'rolling';
+  let activePool = 'gemini';
   let activeSort = 'totalTokens';
   let showSubagents = false;
   let searchQuery = '';
@@ -32,6 +31,7 @@
   let pollTimer = null;
   let updateHideTimer = null;
   let updating = false;
+  let syncingQuota = false;
 
   const $ = (id) => document.getElementById(id);
 
@@ -74,12 +74,23 @@
     return `${m}m${String(rem).padStart(2, '0')}s`;
   }
 
-  function fmtCountdown(msLeft) {
-    if (!msLeft || msLeft <= 0) return '即将释放';
+  function fmtCountdown(msLeft, verb = '后重置') {
+    if (!msLeft || msLeft <= 0) return '即将重置';
     const totalMin = Math.ceil(msLeft / 60000);
-    const h = Math.floor(totalMin / 60);
+    const d = Math.floor(totalMin / 1440);
+    const h = Math.floor((totalMin % 1440) / 60);
     const m = totalMin % 60;
-    return h > 0 ? `${h}h ${m}m 后开始回落` : `${m}m 后开始回落`;
+    if (d > 0) return `${d}d ${h}h ${verb}`;
+    return h > 0 ? `${h}h ${m}m ${verb}` : `${m}m ${verb}`;
+  }
+
+  function fmtShortCycle(startMs, endMs, is5h) {
+    if (!startMs || !endMs) return '滚动窗口';
+    const a = new Date(startMs);
+    const b = new Date(endMs);
+    const hm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const md = (d) => `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+    return is5h ? `${hm(a)} – ${hm(b)}` : `${md(a)} ${hm(a)} – ${md(b)} ${hm(b)}`;
   }
 
   function fmtTimeAgo(ms) {
@@ -260,7 +271,9 @@
     $('kpi-requests').textContent = fmtCount(s.turns);
     $('kpi-success').textContent = `${s.successTurns} 成功`;
     $('kpi-errors').textContent = `${s.errorTurns} 错误`;
-    $('kpi-retries').textContent = `${s.retryErrors} 重试异常`;
+    $('kpi-retries').textContent = s.compactionCalls > 0
+      ? `${s.retryErrors} 重试异常 · 含 ${s.compactionCalls} 次压缩`
+      : `${s.retryErrors} 重试异常`;
 
     $('kpi-tokens').textContent = fmtTokens(s.totalTokens);
     $('kpi-io').textContent = `${fmtTokens(s.promptTokens)} 输入 / ${fmtTokens(s.outputTokens)} 输出`;
@@ -269,7 +282,7 @@
 
     $('kpi-cost').textContent = fmtMoney(s.estCostUsd);
     $('kpi-avg-cost').textContent = `单次均价 ${fmtMoney(s.avgCostUsd)}`;
-    $('kpi-cost-sub').textContent = `公开参考费率 · ${s.conversations} 会话`;
+    $('kpi-cost-sub').textContent = `标准 API 费率 · ${s.conversations} 会话`;
 
     renderSparkline('spark-requests', s.sparkline.requests, '#669df6');
     renderSparkline('spark-tokens', s.sparkline.tokens, '#50a37b');
@@ -637,93 +650,205 @@
     });
   }
 
+  function quotaToneColor(remPct, fallbackColor) {
+    if (remPct <= 15) return '#e5534b';
+    if (remPct <= 35) return '#e2b354';
+    return fallbackColor;
+  }
+
+  function setActivePool(poolId) {
+    activePool = poolId === '3p' ? '3p' : 'gemini';
+    saveVal(STORAGE_KEYS.pool, activePool);
+    for (const btn of document.querySelectorAll('[data-pool]')) {
+      const on = btn.getAttribute('data-pool') === activePool;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', String(on));
+    }
+    if (lastData) renderQuotaTab(lastData);
+  }
+
+  function renderQuotaBucketCard(prefix, bucket, generatedAt, baseColor, is5h) {
+    const remPct = bucket.remainingFraction * 100;
+    const usedPct = bucket.usedFraction * 100;
+    const ringColor = quotaToneColor(remPct, baseColor);
+    const local = bucket.local;
+
+    $(`${prefix}-countdown`).textContent = bucket.resetTimeMs
+      ? fmtCountdown(bucket.resetTimeMs - generatedAt, '后重置')
+      : (usedPct <= 0.05 ? '满额待用' : '暂无重置时间');
+    $(`${prefix}-countdown`).className = `tag ${remPct <= 15 ? 'tag-err' : (remPct <= 35 ? 'tag-warn' : 'tag-subtle')} tabular`;
+    $(`${prefix}-cycle-span`).textContent = bucket.hasOfficialCycle
+      ? fmtShortCycle(bucket.cycleStartMs, bucket.cycleEndMs, is5h)
+      : (is5h ? '近 5 小时' : '近 7 天');
+
+    $(`${prefix}-official`).textContent = `剩 ${remPct.toFixed(1)}% / 用 ${usedPct.toFixed(1)}%`;
+    $(`${prefix}-used-tok`).textContent = `${fmtTokens(local.totalTokens)} (${fmtMoney(local.estCostUsd)})`;
+    $(`${prefix}-in`).textContent = fmtTokens(local.inputTokens);
+    $(`${prefix}-cache`).textContent = fmtTokens(local.cacheReadTokens);
+    $(`${prefix}-out`).textContent = fmtTokens(local.outputTokens);
+    $(`${prefix}-turns`).textContent = String(local.turns);
+    $(`${prefix}-peak`).textContent = `历史${is5h ? ' 5h ' : ' 7 天'}峰值 ${fmtTokens(bucket.historicalPeakTokens)} (${fmtMoney(bucket.historicalPeakCostUsd)})`;
+
+    if (bucket.estFullTokens > 0) {
+      const isBound = bucket.multiDeviceSuspected && bucket.estMethod === 'direct_cycle';
+      $(`${prefix}-est-tok`).textContent = isBound
+        ? `≥ ${fmtTokens(bucket.estFullTokens)}`
+        : fmtTokens(bucket.estFullTokens);
+      $(`${prefix}-est-cost`).textContent = isBound
+        ? `≥ ${fmtMoney(bucket.estFullCostUsd)}`
+        : fmtMoney(bucket.estFullCostUsd);
+      $(`${prefix}-est-tok`).className = `tabular ${isBound ? 'tone-gold' : 'tone-accent'}`;
+    } else {
+      $(`${prefix}-est-tok`).textContent = bucket.estMethod === 'unused' ? '尚未使用' : '等待校准';
+      $(`${prefix}-est-cost`).textContent = '-';
+      $(`${prefix}-est-tok`).className = 'tabular muted';
+    }
+    $(`${prefix}-basis`).textContent = bucket.estNote || '-';
+
+    renderQuotaRing(`${prefix}-ring`, remPct, '官方剩余', ringColor);
+
+    if (is5h) {
+      renderSimpleDarkBars(`${prefix}-chart`, bucket.slices || [], 'label', 'tokens', baseColor, (it) => ({
+        title: `${it.label}（15 分钟）`,
+        lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
+      }));
+    } else {
+      renderSimpleDarkBars(`${prefix}-chart`, bucket.slices || [], 'label', 'tokens', baseColor, (it) => ({
+        title: `${it.label}（周期内日切片）`,
+        lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
+      }));
+    }
+    renderCompactModelList(`${prefix}-models`, local.exactModels || []);
+  }
+
   function renderQuotaTab(data) {
     const q = data.quotaWindows;
     if (!q) return;
 
-    // --- 5h Window ---
+    const st = q.officialStatus || { status: 'unavailable' };
+    const dot = $('q-sync-dot');
+    const titleEl = $('q-sync-title');
+    const metaEl = $('q-sync-meta');
+    const syncBtn = $('btn-sync-quota');
+
+    if (st.status === 'ok') {
+      dot.className = 'dot dot-ok';
+      titleEl.textContent = '官方实时额度已自动同步';
+      metaEl.textContent = `agy usage · ${st.fetchedAtMs ? fmtClock(st.fetchedAtMs) : '-'}`;
+    } else if (st.status === 'loading') {
+      dot.className = 'dot dot-blue';
+      titleEl.textContent = '正在读取官方实时额度…';
+      metaEl.textContent = '首次同步约需 3–5 秒';
+    } else {
+      dot.className = 'dot dot-gold';
+      titleEl.textContent = '未连接官方 CLI（已回退本地窗口）';
+      metaEl.textContent = st.error || '安装并登录 agy 后自动开启官方实时额度';
+    }
+    if (syncBtn && !syncingQuota) {
+      syncBtn.disabled = Boolean(st.refreshing);
+      syncBtn.textContent = st.refreshing ? '同步中…' : '同步官方额度';
+    }
+
+    const pools = q.officialPools?.pools || [];
+    const overviewGrid = $('q-overview-grid');
+    clearNode(overviewGrid);
+
+    if (pools.length) {
+      $('q-pool-tabs').classList.remove('hidden');
+      overviewGrid.classList.remove('hidden');
+
+      const tileItems = [];
+      for (const p of pools) {
+        const shortName = p.id === 'gemini' ? 'Gemini' : 'Claude / GPT';
+        if (p.bucket5h) tileItems.push({ poolId: p.id, title: `${shortName} · 5小时`, bucket: p.bucket5h, color: '#669df6' });
+        if (p.bucketWeekly) tileItems.push({ poolId: p.id, title: `${shortName} · 周额度`, bucket: p.bucketWeekly, color: '#50a37b' });
+      }
+
+      for (const item of tileItems) {
+        const remPct = item.bucket.remainingFraction * 100;
+        const barColor = quotaToneColor(remPct, item.color);
+        const tile = el('button', `surface q-tile${item.poolId === activePool ? ' active' : ''}`);
+        tile.type = 'button';
+        tile.addEventListener('click', () => setActivePool(item.poolId));
+
+        const top = el('div', 'q-tile-top');
+        top.appendChild(el('span', '', item.title));
+        top.appendChild(el('span', 'muted tabular', `用 ${(item.bucket.usedFraction * 100).toFixed(1)}%`));
+        tile.appendChild(top);
+
+        const val = el('div', 'q-tile-val tabular');
+        val.appendChild(el('span', 'q-tile-pct', `${remPct.toFixed(1)}%`));
+        val.appendChild(el('span', 'muted', item.bucket.local.totalTokens > 0 ? `本机 ${fmtMoney(item.bucket.local.estCostUsd)}` : '本机 0'));
+        tile.appendChild(val);
+
+        const bar = el('div', 'q-tile-bar');
+        const fill = el('div', 'q-tile-fill');
+        fill.style.width = `${Math.max(2, Math.min(100, remPct)).toFixed(1)}%`;
+        fill.style.background = barColor;
+        bar.appendChild(fill);
+        tile.appendChild(bar);
+
+        const footText = item.bucket.resetTimeMs
+          ? fmtCountdown(item.bucket.resetTimeMs - data.generatedAt, '后重置')
+          : '满额待用';
+        tile.appendChild(el('div', 'q-tile-foot tabular', footText));
+        overviewGrid.appendChild(tile);
+      }
+
+      const pool = pools.find((p) => p.id === activePool) || pools[0];
+      $('q5-title').textContent = `${pool.name} · 5 小时`;
+      $('q7-title').textContent = `${pool.name} · 周额度`;
+      if (pool.bucket5h) renderQuotaBucketCard('q5', pool.bucket5h, data.generatedAt, '#669df6', true);
+      if (pool.bucketWeekly) renderQuotaBucketCard('q7', pool.bucketWeekly, data.generatedAt, '#50a37b', false);
+      return;
+    }
+
+    // Fallback when official agy CLI is unavailable or still initializing
+    $('q-pool-tabs').classList.add('hidden');
+    overviewGrid.classList.add('hidden');
     const w5 = q.window5h;
-    const cal5 = readSavedNumber(STORAGE_KEYS.cal5h);
-    $('q5-used-tok').textContent = fmtTokens(w5.totalTokens);
-    $('q5-used-cost').textContent = fmtMoney(w5.estCostUsd);
+    const w7 = q.window7d;
+    $('q5-title').textContent = '5 小时本地窗口';
+    $('q7-title').textContent = '7 天本地窗口';
+    $('q5-countdown').textContent = w5.nextRollOffMs ? fmtCountdown(w5.nextRollOffMs - data.generatedAt, '后回落') : '无活跃消耗';
+    $('q7-countdown').textContent = w7.nextRollOffMs ? fmtCountdown(w7.nextRollOffMs - data.generatedAt, '后回落') : '无活跃消耗';
+    $('q5-cycle-span').textContent = '近 5 小时滚动';
+    $('q7-cycle-span').textContent = '近 7 天滚动';
+    $('q5-official').textContent = st.status === 'loading' ? '正在读取官方额度…' : '未连接官方 CLI';
+    $('q7-official').textContent = st.status === 'loading' ? '正在读取官方额度…' : '未连接官方 CLI';
+    $('q5-used-tok').textContent = `${fmtTokens(w5.totalTokens)} (${fmtMoney(w5.estCostUsd)})`;
+    $('q7-used-tok').textContent = `${fmtTokens(w7.totalTokens)} (${fmtMoney(w7.estCostUsd)})`;
+    const est5Tok = Math.max(w5.projectedTokens, w5.historicalPeakTokens);
+    const est5Cost = Math.max(w5.projectedCostUsd, w5.historicalPeakCostUsd);
+    const est7Tok = Math.max(w7.totalTokens, w7.historicalPeakTokens);
+    const est7Cost = Math.max(w7.estCostUsd, w7.historicalPeakCostUsd);
+    $('q5-est-tok').textContent = est5Tok > 0 ? fmtTokens(est5Tok) : '-';
+    $('q5-est-cost').textContent = est5Cost > 0 ? fmtMoney(est5Cost) : '-';
+    $('q7-est-tok').textContent = est7Tok > 0 ? fmtTokens(est7Tok) : '-';
+    $('q7-est-cost').textContent = est7Cost > 0 ? fmtMoney(est7Cost) : '-';
+    $('q5-basis').textContent = '本地滚动窗口速率 / 历史峰值参考';
+    $('q7-basis').textContent = '本地 7 天累计 / 历史峰值参考';
     $('q5-in').textContent = fmtTokens(w5.inputTokens);
     $('q5-cache').textContent = fmtTokens(w5.cacheReadTokens);
     $('q5-out').textContent = fmtTokens(w5.outputTokens);
     $('q5-turns').textContent = String(w5.turns);
-    $('q5-peak').textContent = `历史 5h 峰值 ${fmtTokens(w5.historicalPeakTokens)} (${fmtMoney(w5.historicalPeakCostUsd)})`;
-    $('q5-countdown').textContent = w5.nextRollOffMs
-      ? fmtCountdown(w5.nextRollOffMs - data.generatedAt)
-      : '近 5 小时无消耗';
-
-    let est5Tok = 0;
-    let est5Cost = 0;
-    let ring5Pct = 0;
-    let ring5Cap = '较峰值';
-    if (cal5 !== null && w5.totalTokens > 0) {
-      const usedFrac = Math.max(0.01, (100 - cal5) / 100);
-      est5Tok = Math.round(w5.totalTokens / usedFrac);
-      est5Cost = w5.estCostUsd / usedFrac;
-      ring5Pct = 100 - cal5;
-      ring5Cap = '已用校准';
-      $('q5-basis').textContent = `按官方剩余 ${cal5}% 反推（已用 ${ring5Pct.toFixed(0)}%）`;
-    } else {
-      est5Tok = Math.max(w5.projectedTokens, w5.historicalPeakTokens);
-      est5Cost = Math.max(w5.projectedCostUsd, w5.historicalPeakCostUsd);
-      ring5Pct = est5Tok > 0 ? (w5.totalTokens / est5Tok) * 100 : 0;
-      $('q5-basis').textContent = w5.totalTokens > 0
-        ? '按当前速率 / 历史 5h 峰值自动推算（填官方剩余 % 可校准）'
-        : '暂无 5h 消耗，显示历史 5h 峰值参考';
-    }
-    $('q5-est-tok').textContent = est5Tok > 0 ? fmtTokens(est5Tok) : '-';
-    $('q5-est-cost').textContent = est5Cost > 0 ? fmtMoney(est5Cost) : '-';
-    renderQuotaRing('q5-ring', ring5Pct, ring5Cap, ring5Pct >= 80 ? '#e5534b' : '#669df6');
-
-    renderSimpleDarkBars('q5-chart', w5.slices || [], 'label', 'tokens', '#669df6', (it) => ({
-      title: `${it.label}（15 分钟）`,
-      lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
-    }));
-    renderCompactModelList('q5-models', w5.exactModels || []);
-
-    // --- Weekly Window (Rolling 7d vs Calendar Week) ---
-    const w7 = activeWeekMode === 'calendar' ? q.calendarWeek : q.window7d;
-    const cal7 = readSavedNumber(STORAGE_KEYS.cal7d);
-    $('q7-used-tok').textContent = fmtTokens(w7.totalTokens);
-    $('q7-used-cost').textContent = fmtMoney(w7.estCostUsd);
     $('q7-in').textContent = fmtTokens(w7.inputTokens);
     $('q7-cache').textContent = fmtTokens(w7.cacheReadTokens);
     $('q7-out').textContent = fmtTokens(w7.outputTokens);
     $('q7-turns').textContent = String(w7.turns);
-    $('q7-peak').textContent = `历史 7 天峰值 ${fmtTokens(q.window7d.historicalPeakTokens)} (${fmtMoney(q.window7d.historicalPeakCostUsd)})`;
-
-    let est7Tok = 0;
-    let est7Cost = 0;
-    let ring7Pct = 0;
-    let ring7Cap = '较峰值';
-    if (cal7 !== null && w7.totalTokens > 0) {
-      const usedFrac = Math.max(0.01, (100 - cal7) / 100);
-      est7Tok = Math.round(w7.totalTokens / usedFrac);
-      est7Cost = w7.estCostUsd / usedFrac;
-      ring7Pct = 100 - cal7;
-      ring7Cap = '已用校准';
-      $('q7-basis').textContent = `按官方周剩余 ${cal7}% 反推（已用 ${ring7Pct.toFixed(0)}%）`;
-    } else {
-      const paceTok = activeWeekMode === 'calendar' ? q.calendarWeek.projectedTokens : q.window7d.totalTokens;
-      const paceCost = activeWeekMode === 'calendar' ? q.calendarWeek.projectedCostUsd : q.window7d.estCostUsd;
-      est7Tok = Math.max(paceTok, q.window7d.historicalPeakTokens);
-      est7Cost = Math.max(paceCost, q.window7d.historicalPeakCostUsd);
-      ring7Pct = est7Tok > 0 ? (w7.totalTokens / est7Tok) * 100 : 0;
-      $('q7-basis').textContent = activeWeekMode === 'calendar'
-        ? '按本周日均速率 / 历史周峰值推算（填官方剩余 % 可校准）'
-        : '按近 7 天累计 / 历史峰值参考（填官方剩余 % 可校准）';
-    }
-    $('q7-est-tok').textContent = est7Tok > 0 ? fmtTokens(est7Tok) : '-';
-    $('q7-est-cost').textContent = est7Cost > 0 ? fmtMoney(est7Cost) : '-';
-    renderQuotaRing('q7-ring', ring7Pct, ring7Cap, ring7Pct >= 80 ? '#e5534b' : '#50a37b');
-
-    renderSimpleDarkBars('q7-chart', q.window7d.daily || [], 'short', 'tokens', '#50a37b', (it) => ({
-      title: `${it.date}`,
+    $('q5-peak').textContent = `历史 5h 峰值 ${fmtTokens(w5.historicalPeakTokens)} (${fmtMoney(w5.historicalPeakCostUsd)})`;
+    $('q7-peak').textContent = `历史 7 天峰值 ${fmtTokens(w7.historicalPeakTokens)} (${fmtMoney(w7.historicalPeakCostUsd)})`;
+    renderQuotaRing('q5-ring', est5Tok > 0 ? (w5.totalTokens / est5Tok) * 100 : 0, '较峰值', '#669df6');
+    renderQuotaRing('q7-ring', est7Tok > 0 ? (w7.totalTokens / est7Tok) * 100 : 0, '较峰值', '#50a37b');
+    renderSimpleDarkBars('q5-chart', w5.slices || [], 'label', 'tokens', '#669df6', (it) => ({
+      title: `${it.label}（15 分钟）`,
       lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
     }));
+    renderSimpleDarkBars('q7-chart', w7.daily || [], 'label', 'tokens', '#50a37b', (it) => ({
+      title: `${it.label}`,
+      lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
+    }));
+    renderCompactModelList('q5-models', w5.exactModels || []);
     renderCompactModelList('q7-models', w7.exactModels || []);
   }
 
@@ -1266,6 +1391,27 @@
     }
   }
 
+  async function triggerQuotaSync() {
+    if (syncingQuota) return;
+    syncingQuota = true;
+    const btn = $('btn-sync-quota');
+    if (btn) { btn.disabled = true; btn.textContent = '同步中…'; }
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      await fetcher('/api/quota/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      await fetchAndRender();
+    } catch {
+      // fetchAndRender handles banner
+    } finally {
+      syncingQuota = false;
+      if (btn) { btn.disabled = false; btn.textContent = '同步官方额度'; }
+    }
+  }
+
   async function fetchAndRender() {
     try {
       const fetcher = window.sidecar?.fetch || fetch;
@@ -1305,26 +1451,16 @@
       if (t === 'light' || t === 'dark') savedTheme = t;
       const c = localStorage.getItem(STORAGE_KEYS.currency);
       if (c === 'CNY' || c === 'USD') currency = c;
+      const p = localStorage.getItem(STORAGE_KEYS.pool);
+      if (p === 'gemini' || p === '3p') activePool = p;
     } catch {}
     applyTheme(savedTheme);
     $('btn-currency').textContent = currency;
-
-    // Restore optional quota calibration inputs
-    const c5 = readSavedNumber(STORAGE_KEYS.cal5h);
-    const c7 = readSavedNumber(STORAGE_KEYS.cal7d);
-    if (c5 !== null) $('cal-5h-rem').value = String(c5);
-    if (c7 !== null) $('cal-7d-rem').value = String(c7);
-
-    $('cal-5h-rem').addEventListener('input', (ev) => {
-      const raw = ev.target.value.trim();
-      saveVal(STORAGE_KEYS.cal5h, raw === '' ? null : Math.max(0, Math.min(99, Number(raw))));
-      if (lastData) renderQuotaTab(lastData);
-    });
-    $('cal-7d-rem').addEventListener('input', (ev) => {
-      const raw = ev.target.value.trim();
-      saveVal(STORAGE_KEYS.cal7d, raw === '' ? null : Math.max(0, Math.min(99, Number(raw))));
-      if (lastData) renderQuotaTab(lastData);
-    });
+    for (const btn of document.querySelectorAll('[data-pool]')) {
+      const on = btn.getAttribute('data-pool') === activePool;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', String(on));
+    }
 
     for (const btn of document.querySelectorAll('.nav-tab')) {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -1341,7 +1477,11 @@
       applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
     });
 
-    $('btn-refresh').addEventListener('click', () => void fetchAndRender());
+    $('btn-refresh').addEventListener('click', () => {
+      void fetchAndRender();
+      if (activeTab === 'quota') void triggerQuotaSync();
+    });
+    $('btn-sync-quota').addEventListener('click', () => void triggerQuotaSync());
     $('btn-update').addEventListener('click', () => void triggerHotUpdate());
     $('btn-update-close').addEventListener('click', () => showUpdateBanner(''));
 
@@ -1367,10 +1507,7 @@
       activeBarDays = Number(val) === 7 ? 7 : 14;
       if (lastData) renderDailyBars(lastData.daily14 || []);
     });
-    bindSegmented('week-mode', (val) => {
-      activeWeekMode = val || 'rolling';
-      if (lastData) renderQuotaTab(lastData);
-    });
+    bindSegmented('pool', (val) => setActivePool(val));
     bindSegmented('sort', (val) => {
       activeSort = val || 'totalTokens';
       if (lastData) renderSessionsTab(lastData);

@@ -203,44 +203,55 @@
       </section>
     </main>
 
-    <!-- ==================== TAB 2: 额度统计 (5h & Weekly Real-Time) ==================== -->
+    <!-- ==================== TAB 2: 额度统计 (Official Live + Local Exact Cycle) ==================== -->
     <main id="panel-quota" class="tab-panel hidden" role="tabpanel">
-      <div class="inline-note">
-        <span>本地日志每 5 秒实时统计 5 小时与周消耗；填入客户端 <strong>Model Selector → View Usage</strong> 显示的官方剩余 %，可实时反推该周期总 Token 与等价价格。</span>
-      </div>
+      <section class="surface quota-sync-bar" aria-label="官方额度同步状态">
+        <div class="head-left">
+          <i id="q-sync-dot" class="dot dot-ok"></i>
+          <strong id="q-sync-title">正在读取官方实时额度…</strong>
+          <span id="q-sync-meta" class="muted tabular">来源: agy usage</span>
+        </div>
+        <div class="toolbar-actions">
+          <div id="q-pool-tabs" class="segmented" role="tablist" aria-label="模型额度池切换">
+            <button type="button" class="seg-btn active" data-pool="gemini" role="tab" aria-selected="true">Gemini 模型组</button>
+            <button type="button" class="seg-btn" data-pool="3p" role="tab" aria-selected="false">Claude &amp; GPT</button>
+          </div>
+          <button type="button" id="btn-sync-quota" class="btn btn-xs" title="立即调用官方 agy usage 同步最新额度">同步官方额度</button>
+        </div>
+      </section>
 
-      <section class="two-col" aria-label="5小时与每周额度统计">
-        <!-- 5-Hour Live Window -->
+      <!-- All 4 Official Buckets At-a-Glance -->
+      <section id="q-overview-grid" class="quota-summary-grid" aria-label="官方四项额度总览"></section>
+
+      <!-- Selected Pool Detailed 5h & Weekly Cards -->
+      <section class="two-col" aria-label="5小时与每周额度详情">
+        <!-- 5-Hour Official Cycle Card -->
         <article class="surface card">
           <div class="card-head">
             <div class="head-left">
-              <h2>5 小时额度窗口</h2>
-              <span id="q5-countdown" class="tag tag-subtle tabular">暂无活跃消耗</span>
+              <h2 id="q5-title">5 小时额度窗口</h2>
+              <span id="q5-countdown" class="tag tag-subtle tabular">-</span>
             </div>
-            <label class="cal-input-wrap" title="选填：输入官方 View Usage 当前 5h 剩余百分比（如 80），用于反推满额 Token 与价格">
-              <span>官方剩余</span>
-              <input type="number" id="cal-5h-rem" class="cal-input tabular" min="0" max="99" step="1" placeholder="--">
-              <span>%</span>
-            </label>
+            <span id="q5-cycle-span" class="muted tabular">-</span>
           </div>
 
           <div class="quota-hero">
             <div id="q5-ring" class="quota-ring-wrap"></div>
             <div class="quota-facts">
               <div class="fact-row">
-                <span class="muted">已用 Token</span>
+                <span class="muted">官方剩余 / 已用</span>
+                <strong id="q5-official" class="tabular">-</strong>
+              </div>
+              <div class="fact-row">
+                <span class="muted">本机周期消耗</span>
                 <strong id="q5-used-tok" class="tabular">-</strong>
               </div>
               <div class="fact-row">
-                <span class="muted">已用预估价</span>
-                <strong id="q5-used-cost" class="tabular">-</strong>
-              </div>
-              <div class="fact-row">
-                <span id="q5-est-label" class="muted">推算 5h 总 Token</span>
+                <span class="muted">推算 5h 满额 Token</span>
                 <strong id="q5-est-tok" class="tabular tone-accent">-</strong>
               </div>
               <div class="fact-row">
-                <span class="muted">推算 5h 总价</span>
+                <span class="muted">推算 5h 满额价格</span>
                 <strong id="q5-est-cost" class="tabular tone-gold">-</strong>
               </div>
               <div id="q5-basis" class="muted fact-note tabular">-</div>
@@ -255,47 +266,40 @@
           </div>
 
           <div class="section-subhead">
-            <span>过去 5 小时每 15 分钟消耗</span>
+            <span id="q5-chart-title">当前 5h 周期每 15 分钟消耗</span>
             <span id="q5-peak" class="muted tabular">历史 5h 峰值 -</span>
           </div>
           <div id="q5-chart" class="chart-stage"></div>
           <div id="q5-models" class="compact-rows"></div>
         </article>
 
-        <!-- Weekly Live Window -->
+        <!-- Weekly Official Cycle Card -->
         <article class="surface card">
           <div class="card-head">
             <div class="head-left">
-              <h2>每周额度窗口</h2>
-              <div class="segmented" role="tablist" aria-label="周统计口径">
-                <button type="button" class="seg-btn active" data-week-mode="rolling" role="tab" aria-selected="true">近 7 天</button>
-                <button type="button" class="seg-btn" data-week-mode="calendar" role="tab" aria-selected="false">本周</button>
-              </div>
+              <h2 id="q7-title">每周额度窗口</h2>
+              <span id="q7-countdown" class="tag tag-subtle tabular">-</span>
             </div>
-            <label class="cal-input-wrap" title="选填：输入官方 View Usage 当前周剩余百分比（如 65），用于反推每周总 Token 与价格">
-              <span>官方剩余</span>
-              <input type="number" id="cal-7d-rem" class="cal-input tabular" min="0" max="99" step="1" placeholder="--">
-              <span>%</span>
-            </label>
+            <span id="q7-cycle-span" class="muted tabular">-</span>
           </div>
 
           <div class="quota-hero">
             <div id="q7-ring" class="quota-ring-wrap"></div>
             <div class="quota-facts">
               <div class="fact-row">
-                <span class="muted">已用 Token</span>
+                <span class="muted">官方剩余 / 已用</span>
+                <strong id="q7-official" class="tabular">-</strong>
+              </div>
+              <div class="fact-row">
+                <span class="muted">本机周期消耗</span>
                 <strong id="q7-used-tok" class="tabular">-</strong>
               </div>
               <div class="fact-row">
-                <span class="muted">已用预估价</span>
-                <strong id="q7-used-cost" class="tabular">-</strong>
-              </div>
-              <div class="fact-row">
-                <span id="q7-est-label" class="muted">推算周总 Token</span>
+                <span class="muted">推算周满额 Token</span>
                 <strong id="q7-est-tok" class="tabular tone-accent">-</strong>
               </div>
               <div class="fact-row">
-                <span class="muted">推算周总价</span>
+                <span class="muted">推算周满额价格</span>
                 <strong id="q7-est-cost" class="tabular tone-gold">-</strong>
               </div>
               <div id="q7-basis" class="muted fact-note tabular">-</div>
@@ -310,13 +314,17 @@
           </div>
 
           <div class="section-subhead">
-            <span>近 7 天每日消耗趋势</span>
+            <span id="q7-chart-title">当前周周期每日消耗分布</span>
             <span id="q7-peak" class="muted tabular">历史 7 天峰值 -</span>
           </div>
           <div id="q7-chart" class="chart-stage"></div>
           <div id="q7-models" class="compact-rows"></div>
         </article>
       </section>
+
+      <div id="q-explain" class="inline-note">
+        <span>官方剩余额度通过官方 <strong>agy usage</strong> 实时读取，并按各额度池的精确重置周期筛选本机 <strong>App + CLI</strong> 日志；多设备共用账号时，系统会自动结合持续对话的实时扣减斜率校准全账号满额。</span>
+      </div>
     </main>
 
     <!-- ==================== TAB 3: 会话排行 & 上下文 ==================== -->
@@ -472,8 +480,8 @@
     </main>
 
     <footer class="footer">
-      <span>官方实时配额：输入框下方 <strong>Model Selector → View Usage</strong></span>
-      <span class="footer-right tabular"><span id="plugin-ver">v1.2.0</span> · <span id="updated-at">刷新 -</span></span>
+      <span>本地日志（App + CLI，含压缩）· 官方额度由 <strong>agy usage</strong> 实时读取 · 标准 API 费率估算</span>
+      <span class="footer-right tabular"><span id="plugin-ver">v1.3.0</span> · <span id="updated-at">刷新 -</span></span>
     </footer>
   </div>
 </body>

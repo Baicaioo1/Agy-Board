@@ -1499,20 +1499,30 @@ function defaultQuotaDataDir() {
 
 function execAgyAsync(cmd, args, timeoutMs = QUOTA_CLI_TIMEOUT_MS) {
   return new Promise((resolvePromise) => {
-    execFile(cmd, args, {
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: 2 * 1024 * 1024,
-      windowsHide: true,
-    }, (err, stdout, stderr) => {
-      resolvePromise({
-        ok: !err,
-        code: err?.code || null,
-        stdout: String(stdout || ''),
-        stderr: String(stderr || ''),
-        error: err ? err.message : '',
+    try {
+      execFile(cmd, args, {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        maxBuffer: 2 * 1024 * 1024,
+        windowsHide: true,
+      }, (err, stdout, stderr) => {
+        resolvePromise({
+          ok: !err,
+          code: err?.code || null,
+          stdout: String(stdout || ''),
+          stderr: String(stderr || ''),
+          error: err ? err.message : '',
+        });
       });
-    });
+    } catch (syncErr) {
+      resolvePromise({
+        ok: false,
+        code: syncErr?.code || 'SYNC_ERR',
+        stdout: '',
+        stderr: '',
+        error: syncErr?.message || String(syncErr),
+      });
+    }
   });
 }
 
@@ -1767,6 +1777,14 @@ export function createOfficialQuotaMonitor({
           description: parsed.description,
           groups: parsed.groups,
           buckets: parsed.buckets,
+        };
+        return getSnapshot();
+      } catch (err) {
+        state = {
+          ...state,
+          status: state.buckets.length ? 'ok' : 'error',
+          refreshing: false,
+          error: `官方额度同步异常：${err?.message || String(err)}`.slice(0, 140),
         };
         return getSnapshot();
       } finally {

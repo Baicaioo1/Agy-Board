@@ -28,13 +28,13 @@ export const UPDATABLE_FILES = [
   'install.mjs',
   'assets/logo.svg',
   'sidecars/monitor/package.json',
-  'sidecars/monitor/sidecar.json',
   'sidecars/monitor/parser.mjs',
   'sidecars/monitor/updater.mjs',
-  'sidecars/monitor/main.mjs',
   'sidecars/monitor/index.html',
   'sidecars/monitor/styles.css',
   'sidecars/monitor/app.js',
+  'sidecars/monitor/main.mjs',
+  'sidecars/monitor/sidecar.json',
 ];
 
 const HARD_RESTART_FILES = new Set([
@@ -50,20 +50,29 @@ const HOT_MODULE_FILES = new Set([
 
 function execFileAsync(cmd, args, { cwd, timeoutMs = 15000 } = {}) {
   return new Promise((resolvePromise) => {
-    execFile(cmd, args, {
-      cwd,
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: 10 * 1024 * 1024,
-      windowsHide: true,
-    }, (err, stdout, stderr) => {
-      resolvePromise({
-        ok: !err,
-        stdout: String(stdout || ''),
-        stderr: String(stderr || ''),
-        error: err ? err.message : '',
+    try {
+      execFile(cmd, args, {
+        cwd,
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        maxBuffer: 10 * 1024 * 1024,
+        windowsHide: true,
+      }, (err, stdout, stderr) => {
+        resolvePromise({
+          ok: !err,
+          stdout: String(stdout || ''),
+          stderr: String(stderr || ''),
+          error: err ? err.message : '',
+        });
       });
-    });
+    } catch (syncErr) {
+      resolvePromise({
+        ok: false,
+        stdout: '',
+        stderr: '',
+        error: syncErr?.message || String(syncErr),
+      });
+    }
   });
 }
 
@@ -168,7 +177,16 @@ function writeFileAtomic(destPath, contentBuf) {
   mkdirSync(dirname(destPath), { recursive: true });
   const tmpPath = `${destPath}.tmp-${process.pid}-${Date.now()}`;
   writeFileSync(tmpPath, contentBuf);
-  renameSync(tmpPath, destPath);
+  try {
+    renameSync(tmpPath, destPath);
+  } catch {
+    // Windows AV/handle fallback when atomic rename hits EPERM/EBUSY
+    try {
+      writeFileSync(destPath, contentBuf);
+    } finally {
+      try { rmSync(tmpPath, { force: true }); } catch {}
+    }
+  }
 }
 
 export async function checkRemoteHead(meta = readInstallMeta()) {
@@ -404,8 +422,18 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
         }
       }
 
-      // Preserve this machine's exact Node.js binary path in sidecar.json
-      parsedSidecar.command = process.execPath.replace(/\\/g, '/');
+      // Preserve this machine's existing working Node.js command in sidecar.json
+      let existingCmd = '';
+      const localSidecarPath = join(PLUGIN_DIR, 'sidecars', 'monitor', 'sidecar.json');
+      if (existsSync(localSidecarPath)) {
+        try {
+          const cur = JSON.parse(readFileSync(localSidecarPath, 'utf8'));
+          if (typeof cur?.command === 'string' && cur.command.trim() && cur.command.trim() !== 'node') {
+            existingCmd = cur.command.trim();
+          }
+        } catch {}
+      }
+      parsedSidecar.command = existingCmd || process.execPath;
       fetched.files.set('sidecars/monitor/sidecar.json', Buffer.from(JSON.stringify(parsedSidecar, null, 2) + '\n', 'utf8'));
 
       // Detect whether hot module reload or full process restart is required

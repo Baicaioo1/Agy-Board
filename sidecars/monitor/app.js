@@ -8,10 +8,12 @@
     theme: 'lum-obsidian-theme',
     currency: 'lum-currency',
     pool: 'lum-quota-pool',
+    alerts: 'lum-quota-alerts-v1',
   };
 
-  // Obsidian Prism restrained high-craft dark palette
-  const PALETTE = ['#669df6', '#e2b354', '#50a37b', '#8e84f5', '#58c4f6', '#d97757'];
+  // Saturated jewel-toned Obsidian palette
+  const PALETTE = ['#3b82f6', '#f59e0b', '#10b981', '#a855f7', '#06b6d4', '#f97316'];
+  const ALERT_TIERS = [0, 5, 10, 15, 20, 25];
   const RANGE_LABELS = { '5h': '近 5 小时', today: '今日', last7d: '近 7 天', last30d: '近 30 天', allTime: '累计' };
 
   let activeTab = 'overview';
@@ -32,6 +34,10 @@
   let updateHideTimer = null;
   let updating = false;
   let syncingQuota = false;
+  let alertModalOpen = false;
+  let alertCloseTimer = null;
+  let alertFocusPool = 'gemini';
+  let latestLowItems = [];
 
   const $ = (id) => document.getElementById(id);
 
@@ -284,9 +290,9 @@
     $('kpi-avg-cost').textContent = `单次均价 ${fmtMoney(s.avgCostUsd)}`;
     $('kpi-cost-sub').textContent = `标准 API 费率 · ${s.conversations} 会话`;
 
-    renderSparkline('spark-requests', s.sparkline.requests, '#669df6');
-    renderSparkline('spark-tokens', s.sparkline.tokens, '#50a37b');
-    renderSparkline('spark-cost', s.sparkline.cost, '#e2b354');
+    renderSparkline('spark-requests', s.sparkline.requests, '#3b82f6');
+    renderSparkline('spark-tokens', s.sparkline.tokens, '#10b981');
+    renderSparkline('spark-cost', s.sparkline.cost, '#f59e0b');
 
     // Per-Model Data Table
     const modelList = activeModelView === 'family' ? (s.models || []) : (s.exactModels || []);
@@ -435,49 +441,41 @@
     }
     const rows = heatmap.cells.length;
     const cols = heatmap.days.length;
-    const cellSize = 12;
-    const gap = 3;
-    const labelW = 36;
-    const padB = 18;
-    const W = labelW + cols * (cellSize + gap) - gap + 4;
-    const H = rows * (cellSize + gap) - gap + padB + 4;
     const maxVal = activeHeatMetric === 'requests'
       ? heatmap.maxRequests
       : (activeHeatMetric === 'cost' ? heatmap.maxCost : heatmap.maxTokens);
-
-    const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img' });
     const colors = ['var(--heat-0)', 'var(--heat-1)', 'var(--heat-2)', 'var(--heat-3)', 'var(--heat-4)'];
+    const timeLabels = ['00–04时', '04–08时', '08–12时', '12–16时', '16–20时', '20–24时'];
 
+    const gridWrap = el('div', 'hm-grid-wrap');
     for (let r = 0; r < rows; r += 1) {
-      const y = 2 + r * (cellSize + gap);
-      const yLbl = svgEl('text', { x: labelW - 6, y: y + cellSize * 0.74, 'text-anchor': 'end', 'font-size': 9.5, fill: 'var(--fg-muted)' });
-      yLbl.textContent = heatmap.slotLabels[r];
-      svg.appendChild(yLbl);
-
+      gridWrap.appendChild(el('span', 'hm-time-lbl tabular', timeLabels[r] || `${heatmap.slotLabels[r]}时`));
+      const rowEl = el('div', 'hm-cells-row');
       for (let c = 0; c < cols; c += 1) {
         const cell = heatmap.cells[r][c];
         const val = activeHeatMetric === 'requests' ? cell.requests : (activeHeatMetric === 'cost' ? cell.estCostUsd : cell.tokens);
-        const rect = svgEl('rect', {
-          x: labelW + c * (cellSize + gap), y, width: cellSize, height: cellSize, rx: 2.5,
-          fill: colors[heatLevel(val, maxVal)],
-          class: 'svg-hit',
-        });
-        bindTooltip(rect, `${cell.date} (${cell.slotLabel}时)`, [
+        const sq = el('div', 'hm-cell');
+        sq.style.background = colors[heatLevel(val, maxVal)];
+        bindTooltip(sq, `${cell.date} · ${timeLabels[r] || `${cell.slotLabel}时`}`, [
           `Token: ${fmtTokens(cell.tokens)}`,
           `请求: ${cell.requests} 轮 · 预估 ${fmtMoney(cell.estCostUsd)}`,
         ]);
-        svg.appendChild(rect);
+        rowEl.appendChild(sq);
       }
+      gridWrap.appendChild(rowEl);
     }
+    box.appendChild(gridWrap);
 
+    // Crisp fixed-size date axis underneath
+    const datesRow = el('div', 'hm-dates-row');
+    datesRow.appendChild(el('span', 'hm-axis-tag', '时段'));
+    const datesAxis = el('div', 'hm-dates-axis tabular');
     for (const idx of [0, 6, 13, 20, cols - 1]) {
-      const x = idx === 0 ? labelW : (idx === cols - 1 ? W - 4 : labelW + idx * (cellSize + gap) + cellSize / 2);
-      const anchor = idx === 0 ? 'start' : (idx === cols - 1 ? 'end' : 'middle');
-      const t = svgEl('text', { x, y: H - 4, 'text-anchor': anchor, 'font-size': 9.5, fill: 'var(--fg-muted)' });
-      t.textContent = heatmap.days[idx].short;
-      svg.appendChild(t);
+      const label = idx === cols - 1 ? '今日' : heatmap.days[idx].short;
+      datesAxis.appendChild(el('span', '', label));
     }
-    box.appendChild(svg);
+    datesRow.appendChild(datesAxis);
+    box.appendChild(datesRow);
   }
 
   function renderDailyBars(daily14) {
@@ -522,9 +520,9 @@
         const hCache = (d.cacheReadTokens / total) * totalH;
         const hIn = Math.max(0, totalH - hOut - hCache);
         let curY = padT + innerH;
-        if (hCache > 0.4) { curY -= hCache; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hCache, rx: 1.5, fill: '#4cc39a', opacity: 0.78 })); }
-        if (hIn > 0.4) { curY -= hIn; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hIn, rx: 1.5, fill: '#669df6', opacity: 0.88 })); }
-        if (hOut > 0.4) { curY -= hOut; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hOut, rx: 1.5, fill: '#e2b354', opacity: 0.92 })); }
+        if (hCache > 0.4) { curY -= hCache; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hCache, rx: 1.5, fill: '#14b8a6', opacity: 0.88 })); }
+        if (hIn > 0.4) { curY -= hIn; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hIn, rx: 1.5, fill: '#3b82f6', opacity: 0.94 })); }
+        if (hOut > 0.4) { curY -= hOut; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hOut, rx: 1.5, fill: '#f59e0b', opacity: 0.96 })); }
       } else {
         g.appendChild(svgEl('rect', { x, y: padT + innerH - 2, width: barW, height: 2, rx: 1, fill: 'var(--heat-0)' }));
       }
@@ -651,8 +649,8 @@
   }
 
   function quotaToneColor(remPct, fallbackColor) {
-    if (remPct <= 15) return '#e5534b';
-    if (remPct <= 35) return '#e2b354';
+    if (remPct <= 10) return '#f43f5e';
+    if (remPct <= 25) return '#f59e0b';
     return fallbackColor;
   }
 
@@ -760,8 +758,8 @@
       const tileItems = [];
       for (const p of pools) {
         const shortName = p.id === 'gemini' ? 'Gemini' : 'Claude / GPT';
-        if (p.bucket5h) tileItems.push({ poolId: p.id, title: `${shortName} · 5小时`, bucket: p.bucket5h, color: '#669df6' });
-        if (p.bucketWeekly) tileItems.push({ poolId: p.id, title: `${shortName} · 周额度`, bucket: p.bucketWeekly, color: '#50a37b' });
+        if (p.bucket5h) tileItems.push({ poolId: p.id, title: `${shortName} · 5小时`, bucket: p.bucket5h, color: '#3b82f6' });
+        if (p.bucketWeekly) tileItems.push({ poolId: p.id, title: `${shortName} · 周额度`, bucket: p.bucketWeekly, color: '#10b981' });
       }
 
       for (const item of tileItems) {
@@ -798,8 +796,8 @@
       const pool = pools.find((p) => p.id === activePool) || pools[0];
       $('q5-title').textContent = `${pool.name} · 5 小时`;
       $('q7-title').textContent = `${pool.name} · 周额度`;
-      if (pool.bucket5h) renderQuotaBucketCard('q5', pool.bucket5h, data.generatedAt, '#669df6', true);
-      if (pool.bucketWeekly) renderQuotaBucketCard('q7', pool.bucketWeekly, data.generatedAt, '#50a37b', false);
+      if (pool.bucket5h) renderQuotaBucketCard('q5', pool.bucket5h, data.generatedAt, '#3b82f6', true);
+      if (pool.bucketWeekly) renderQuotaBucketCard('q7', pool.bucketWeekly, data.generatedAt, '#10b981', false);
       return;
     }
 
@@ -838,13 +836,13 @@
     $('q7-turns').textContent = String(w7.turns);
     $('q5-peak').textContent = `历史 5h 峰值 ${fmtTokens(w5.historicalPeakTokens)} (${fmtMoney(w5.historicalPeakCostUsd)})`;
     $('q7-peak').textContent = `历史 7 天峰值 ${fmtTokens(w7.historicalPeakTokens)} (${fmtMoney(w7.historicalPeakCostUsd)})`;
-    renderQuotaRing('q5-ring', est5Tok > 0 ? (w5.totalTokens / est5Tok) * 100 : 0, '较峰值', '#669df6');
-    renderQuotaRing('q7-ring', est7Tok > 0 ? (w7.totalTokens / est7Tok) * 100 : 0, '较峰值', '#50a37b');
-    renderSimpleDarkBars('q5-chart', w5.slices || [], 'label', 'tokens', '#669df6', (it) => ({
+    renderQuotaRing('q5-ring', est5Tok > 0 ? (w5.totalTokens / est5Tok) * 100 : 0, '较峰值', '#3b82f6');
+    renderQuotaRing('q7-ring', est7Tok > 0 ? (w7.totalTokens / est7Tok) * 100 : 0, '较峰值', '#10b981');
+    renderSimpleDarkBars('q5-chart', w5.slices || [], 'label', 'tokens', '#3b82f6', (it) => ({
       title: `${it.label}（15 分钟）`,
       lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
     }));
-    renderSimpleDarkBars('q7-chart', w7.daily || [], 'label', 'tokens', '#50a37b', (it) => ({
+    renderSimpleDarkBars('q7-chart', w7.daily || [], 'label', 'tokens', '#10b981', (it) => ({
       title: `${it.label}`,
       lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
     }));
@@ -903,7 +901,7 @@
     if (pts.length >= 2) {
       const lineD = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
       svg.appendChild(svgEl('path', {
-        d: lineD, fill: 'none', stroke: '#669df6', 'stroke-width': 1.8,
+        d: lineD, fill: 'none', stroke: '#3b82f6', 'stroke-width': 2,
         'stroke-linejoin': 'round', 'stroke-linecap': 'round',
       }));
     }
@@ -912,8 +910,8 @@
       const isCp = Boolean(p.afterCheckpoint);
       const dot = svgEl('circle', {
         cx: x.toFixed(1), cy: y.toFixed(1),
-        r: isCp ? 4 : (pts.length <= 24 ? 2.5 : 1.8),
-        fill: isCp ? '#e2b354' : '#8ab4f8',
+        r: isCp ? 4 : (pts.length <= 24 ? 2.6 : 1.9),
+        fill: isCp ? '#f59e0b' : '#60a5fa',
         class: 'svg-hit',
       });
       bindTooltip(dot, `第 ${p.turn} 轮${isCp ? ' · 压缩后' : ''}`, [
@@ -1037,7 +1035,7 @@
       const fill = el('div', 'thin-bar-fill');
       const pct = activeSort === 'lastActivityMs' ? c.tokenShareAll * 100 : ((c[activeSort] || 0) / maxMetric) * 100;
       fill.style.width = `${Math.max(2, Math.min(100, pct)).toFixed(1)}%`;
-      fill.style.background = '#669df6';
+      fill.style.background = '#3b82f6';
       bar.appendChild(fill);
       main.appendChild(bar);
 
@@ -1106,14 +1104,14 @@
       const reqH = h.requests > 0 ? Math.max(2.5, (h.requests / maxReq) * innerH) : 1.5;
       g.appendChild(svgEl('rect', {
         x: cx - barW / 2, y: padT + innerH - reqH, width: barW, height: reqH, rx: 1.8,
-        fill: h.requests > 0 ? '#669df6' : 'var(--heat-0)',
-        opacity: h.requests > 0 ? 0.78 : 1,
+        fill: h.requests > 0 ? '#3b82f6' : 'var(--heat-0)',
+        opacity: h.requests > 0 ? 0.88 : 1,
       }));
       if (h.totalErrors > 0) {
         const errH = Math.max(3, (h.totalErrors / maxReq) * innerH);
         g.appendChild(svgEl('rect', {
           x: cx - barW / 2, y: padT + innerH - errH, width: barW, height: errH, rx: 1.8,
-          fill: '#e5534b', opacity: 0.92,
+          fill: '#f43f5e', opacity: 0.96,
         }));
       }
       g.appendChild(svgEl('rect', { x: padL + slotW * i, y: padT, width: slotW, height: innerH, fill: 'transparent' }));
@@ -1244,7 +1242,7 @@
     }
 
     // Daily Error Bars
-    renderSimpleDarkBars('daily-err-chart', te.dailyErrors || [], 'short', 'total', '#e5534b', (it) => ({
+    renderSimpleDarkBars('daily-err-chart', te.dailyErrors || [], 'short', 'total', '#f43f5e', (it) => ({
       title: `${it.date} 错误统计`,
       lines: [`总计: ${it.total} 次`, `响应失败 ${it.responseErrors} · 重试异常 ${it.retries}`],
     }));
@@ -1285,6 +1283,185 @@
     }
   }
 
+  // ==================== LOW-QUOTA ALERT MODAL (25 / 20 / 15 / 10 / 5 / 0%) ====================
+  function getAlertTier(remPct) {
+    if (remPct <= 0.05) return 0;
+    for (const t of ALERT_TIERS) {
+      if (t > 0 && remPct <= t) return t;
+    }
+    return null;
+  }
+
+  function loadAlertState(serverPid) {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.alerts);
+      if (raw) {
+        const j = JSON.parse(raw);
+        // Fresh Antigravity / sidecar launch (new PID) resets acknowledged thresholds so startup warns!
+        if (j && j.pid === serverPid && typeof j.notified === 'object') return j;
+      }
+    } catch {}
+    return { pid: serverPid || 0, notified: {} };
+  }
+
+  function saveAlertState(stateObj) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.alerts, JSON.stringify(stateObj));
+    } catch {}
+  }
+
+  function openQuotaAlertModal(items, generatedAt) {
+    if (!items || !items.length) return;
+    if (alertCloseTimer) { clearTimeout(alertCloseTimer); alertCloseTimer = null; }
+
+    const hasExhausted = items.some((x) => x.tier === 0);
+    const hasCritical = items.some((x) => x.tier <= 10);
+    alertFocusPool = items[0].poolId || 'gemini';
+
+    const titleEl = $('alert-modal-title');
+    const subEl = $('alert-modal-sub');
+    const icoEl = $('alert-badge-ico');
+    if (hasExhausted) {
+      titleEl.textContent = '额度已耗尽';
+      subEl.textContent = '已有官方模型池剩余 0%，需等待周期重置或切换模型池';
+      icoEl.className = 'alert-badge-ico crit';
+    } else if (hasCritical) {
+      titleEl.textContent = '低额度紧急预警';
+      subEl.textContent = `官方剩余额度已低于 ${Math.min(...items.map((x) => x.tier))}%，请注意分配用量`;
+      icoEl.className = 'alert-badge-ico crit';
+    } else {
+      titleEl.textContent = '低额度提醒';
+      subEl.textContent = `官方剩余额度已触发 ${Math.min(...items.map((x) => x.tier))}% 预警线`;
+      icoEl.className = 'alert-badge-ico warn';
+    }
+
+    const wrap = $('alert-items');
+    clearNode(wrap);
+    for (const item of items) {
+      const isCrit = item.tier <= 10;
+      const card = el('div', `alert-item${isCrit ? ' crit' : ''}`);
+
+      const top = el('div', 'alert-item-top');
+      top.appendChild(el('span', 'alert-item-name', item.label));
+      const badgeTxt = item.tier === 0 ? '已耗尽 0%' : `≤ ${item.tier}% · 剩 ${item.remPct.toFixed(1)}%`;
+      top.appendChild(el('span', `tag ${isCrit ? 'tag-err' : 'tag-warn'} tabular`, badgeTxt));
+      card.appendChild(top);
+
+      const bar = el('div', 'alert-item-bar');
+      const fill = el('div', 'alert-item-fill');
+      fill.style.width = '0%';
+      fill.style.background = item.tier === 0 ? '#f43f5e' : (isCrit ? '#f43f5e' : '#f59e0b');
+      bar.appendChild(fill);
+      card.appendChild(bar);
+
+      const foot = el('div', 'alert-item-foot tabular');
+      const resetTxt = item.resetTimeMs
+        ? fmtCountdown(item.resetTimeMs - generatedAt, '后重置')
+        : '等待重置';
+      foot.appendChild(el('span', '', item.tier === 0 ? '当前窗口已用尽，请等待重置' : `官方已用 ${(100 - item.remPct).toFixed(1)}%`));
+      foot.appendChild(el('span', '', resetTxt));
+      card.appendChild(foot);
+      wrap.appendChild(card);
+
+      // Animate progress fill smoothly after mount
+      requestAnimationFrame(() => {
+        fill.style.width = `${Math.max(item.tier === 0 ? 0 : 2, Math.min(100, item.remPct)).toFixed(1)}%`;
+      });
+    }
+
+    const backdrop = $('quota-alert-backdrop');
+    backdrop.classList.remove('hidden');
+    // Force reflow so CSS transition runs smoothly every time
+    void backdrop.offsetWidth;
+    backdrop.classList.add('open');
+    alertModalOpen = true;
+  }
+
+  function closeQuotaAlertModal() {
+    const backdrop = $('quota-alert-backdrop');
+    if (!backdrop || backdrop.classList.contains('hidden')) return;
+    backdrop.classList.remove('open');
+    alertModalOpen = false;
+    if (alertCloseTimer) clearTimeout(alertCloseTimer);
+    alertCloseTimer = setTimeout(() => {
+      backdrop.classList.add('hidden');
+      alertCloseTimer = null;
+    }, 260);
+  }
+
+  function evaluateQuotaAlerts(data) {
+    const pools = data?.quotaWindows?.officialPools?.pools || [];
+    const pillBtn = $('btn-quota-alert');
+    const pillLbl = $('btn-quota-alert-label');
+    if (!pools.length) {
+      if (pillBtn) pillBtn.classList.add('hidden');
+      return;
+    }
+
+    const lowList = [];
+    for (const p of pools) {
+      const shortPool = p.id === 'gemini' ? 'Gemini' : 'Claude & GPT';
+      for (const [winLabel, b] of [['5小时', p.bucket5h], ['周额度', p.bucketWeekly]]) {
+        if (!b) continue;
+        const remPct = b.remainingFraction * 100;
+        const tier = getAlertTier(remPct);
+        if (tier !== null) {
+          lowList.push({
+            id: b.id,
+            poolId: p.id,
+            label: `${shortPool} · ${winLabel}`,
+            remPct,
+            tier,
+            resetTimeMs: b.resetTimeMs || 0,
+          });
+        }
+      }
+    }
+
+    lowList.sort((a, b) => a.remPct - b.remPct);
+    latestLowItems = lowList;
+
+    // Update top-bar low-quota pill indicator
+    if (pillBtn && pillLbl) {
+      if (!lowList.length) {
+        pillBtn.classList.add('hidden');
+      } else {
+        const worst = lowList[0];
+        pillBtn.classList.remove('hidden', 'warn');
+        if (worst.tier > 10) pillBtn.classList.add('warn');
+        pillLbl.textContent = worst.tier === 0 ? '已耗尽 0%' : `低额度 ${worst.remPct.toFixed(0)}%`;
+      }
+    }
+
+    const alertState = loadAlertState(data.serverPid || 0);
+    const newlyTriggered = [];
+    let stateDirty = false;
+
+    // Clean up recovered or reset buckets
+    const activeKeys = new Set();
+    for (const item of lowList) {
+      const key = `${item.id}|${item.resetTimeMs}`;
+      activeKeys.add(key);
+      const prevTier = alertState.notified[key];
+      if (prevTier === undefined || item.tier < prevTier) {
+        newlyTriggered.push(item);
+        alertState.notified[key] = item.tier;
+        stateDirty = true;
+      }
+    }
+    for (const k of Object.keys(alertState.notified)) {
+      if (!activeKeys.has(k)) {
+        delete alertState.notified[k];
+        stateDirty = true;
+      }
+    }
+
+    if (stateDirty) saveAlertState(alertState);
+    if (newlyTriggered.length && !alertModalOpen) {
+      openQuotaAlertModal(newlyTriggered, data.generatedAt);
+    }
+  }
+
   // ==================== MASTER RENDER & UPDATE ====================
   function renderAll(data) {
     lastData = data;
@@ -1292,9 +1469,10 @@
     renderQuotaTab(data);
     renderSessionsTab(data);
     renderTimingTab(data);
+    evaluateQuotaAlerts(data);
 
     if (data.pluginMeta) {
-      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v1.2.0';
+      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v1.3.1';
       const sha = data.pluginMeta.installedShort ? ` (${data.pluginMeta.installedShort})` : '';
       $('plugin-ver').textContent = `${ver}${sha}`;
     }
@@ -1482,6 +1660,22 @@
       if (activeTab === 'quota') void triggerQuotaSync();
     });
     $('btn-sync-quota').addEventListener('click', () => void triggerQuotaSync());
+    $('btn-quota-alert').addEventListener('click', () => {
+      if (latestLowItems.length && lastData) openQuotaAlertModal(latestLowItems, lastData.generatedAt);
+    });
+    $('btn-alert-ok').addEventListener('click', closeQuotaAlertModal);
+    $('btn-alert-x').addEventListener('click', closeQuotaAlertModal);
+    $('btn-alert-goto').addEventListener('click', () => {
+      closeQuotaAlertModal();
+      setActivePool(alertFocusPool);
+      switchTab('quota');
+    });
+    $('quota-alert-backdrop').addEventListener('click', (ev) => {
+      if (ev.target === $('quota-alert-backdrop')) closeQuotaAlertModal();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && alertModalOpen) closeQuotaAlertModal();
+    });
     $('btn-update').addEventListener('click', () => void triggerHotUpdate());
     $('btn-update-close').addEventListener('click', () => showUpdateBanner(''));
 

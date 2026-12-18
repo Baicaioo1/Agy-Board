@@ -56,8 +56,8 @@ if (!sameDir) {
   }
 }
 
-// Configure sidecar.json with this machine's exact Node.js path
-const nodeBin = process.execPath.replace(/\\/g, '/');
+// Configure sidecar.json with this machine's exact Node.js path (keep native separators)
+const nodeBin = process.execPath;
 const manifest = JSON.parse(readFileSync(SIDECAR_JSON, 'utf8'));
 manifest.command = nodeBin;
 writeFileSync(SIDECAR_JSON, JSON.stringify(manifest, null, 2) + '\n', 'utf8');

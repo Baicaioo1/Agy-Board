@@ -1,31 +1,56 @@
 /**
  * Official Antigravity Sidecar backend for Local Usage Monitor.
  * Supports true zero-downtime hot-reloading of UI, parser, quota, and updater modules.
+ * Hardened so background CLI / filesystem errors can never crash startup before readiness.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
 
+// Never let a background async error terminate the sidecar prematurely
+process.on('unhandledRejection', (err) => {
+  console.error('[sidecar] unhandledRejection:', err?.stack || err);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[sidecar] uncaughtException:', err?.stack || err);
+});
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = new SidecarApp();
 
-let scanner;
-let updater;
-let quotaMonitor;
-let readInstallMeta;
-let readInstalledVersion;
+let scanner = null;
+let updater = null;
+let quotaMonitor = null;
+let readInstallMeta = () => ({ repo: '', branch: 'main', installedCommit: '' });
+let readInstalledVersion = () => '1.3.1';
+let readyStarted = false;
 
 function scheduleHardRestart() {
-  const timer = setTimeout(() => {
+  const timer = setTimeout(async () => {
+    try { quotaMonitor?.stop(); } catch {}
+    try { await app.close(); } catch {}
     process.exit(0);
-  }, 260);
+  }, 320);
   timer.unref?.();
 }
 
-async function loadModules() {
+function startQuotaDeferred() {
+  if (!quotaMonitor) return;
+  const t = setTimeout(() => {
+    try {
+      quotaMonitor?.start();
+    } catch (err) {
+      console.error('[sidecar] quota monitor start error:', err?.message || err);
+    }
+  }, 250);
+  t.unref?.();
+}
+
+async function loadModules({ startQuotaNow = false } = {}) {
   if (quotaMonitor) {
     try { quotaMonitor.stop(); } catch {}
+    quotaMonitor = null;
   }
   const bust = `?t=${Date.now()}`;
   const parserMod = await import(pathToFileURL(join(__dirname, 'parser.mjs')).href + bust);
@@ -34,18 +59,21 @@ async function loadModules() {
   scanner = parserMod.createUsageScanner();
   readInstallMeta = updaterMod.readInstallMeta;
   readInstalledVersion = updaterMod.readInstalledVersion;
-  quotaMonitor = parserMod.createOfficialQuotaMonitor({
-    getLocalBucketUsage: (poolId, startMs, endMs) => scanner.getLocalBucketUsage(poolId, startMs, endMs),
-  });
-  quotaMonitor.start();
+
+  if (typeof parserMod.createOfficialQuotaMonitor === 'function') {
+    quotaMonitor = parserMod.createOfficialQuotaMonitor({
+      getLocalBucketUsage: (poolId, startMs, endMs) => scanner.getLocalBucketUsage(poolId, startMs, endMs),
+    });
+    if (startQuotaNow || readyStarted) {
+      startQuotaDeferred();
+    }
+  }
 
   updater = updaterMod.createUpdater({
-    onHotReload: loadModules,
+    onHotReload: () => loadModules({ startQuotaNow: true }),
     onScheduleRestart: scheduleHardRestart,
   });
 }
-
-await loadModules();
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -62,12 +90,14 @@ app.page('/styles.css', serveStatic('styles.css', 'text/css; charset=utf-8'));
 app.page('/app.js', serveStatic('app.js', 'application/javascript; charset=utf-8'));
 
 app.api('/api/usage', (data) => {
+  if (!scanner) return { error: 'scanner initializing', serverPid: process.pid };
   const requestedId = typeof data?.conversationId === 'string' && data.conversationId.trim()
     ? data.conversationId.trim()
     : (app.config.conversationId || '');
   const officialQuota = quotaMonitor ? quotaMonitor.getSnapshot() : null;
   const payload = scanner.scan(requestedId, officialQuota);
   const meta = readInstallMeta();
+  payload.serverPid = process.pid;
   payload.pluginMeta = {
     version: readInstalledVersion(),
     installedShort: meta.installedCommit.slice(0, 7),
@@ -82,8 +112,16 @@ app.api('/api/quota/refresh', async () => {
   return { ok: snap.status === 'ok', quota: snap };
 }, 'POST');
 
-app.api('/api/update/check', () => updater.check(), 'POST');
-app.api('/api/update/apply', () => updater.apply(), 'POST');
+app.api('/api/update/check', () => (updater ? updater.check() : { ok: false, error: 'updater initializing' }), 'POST');
+app.api('/api/update/apply', () => (updater ? updater.apply() : { ok: false, error: 'updater initializing' }), 'POST');
 app.api('/healthz', () => ({ ok: true, pid: process.pid }), 'GET');
 
-app.run();
+try {
+  await loadModules({ startQuotaNow: false });
+} catch (err) {
+  console.error('[sidecar] initial module load warning:', err?.stack || err);
+}
+
+await app.run();
+readyStarted = true;
+startQuotaDeferred();

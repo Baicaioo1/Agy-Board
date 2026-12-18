@@ -1,0 +1,142 @@
+<div align="center">
+
+<img src="../assets/logo.svg" width="84" height="84" alt="Agy-Borad Logo" />
+
+# Agy-Borad
+
+**Local Usage Monitor · 100% Policy-Compliant Frosted-Glass Usage & Official Quota Sidebar for Google Antigravity**
+
+[简体中文](../README.md) &nbsp;·&nbsp; **English (Current)**
+
+[Quick Install](#quick-install) &nbsp;·&nbsp; [Architecture](#architecture--compliance) &nbsp;·&nbsp; [Tour](#four-tab-tour) &nbsp;·&nbsp; [Pricing](#reference-model-pricing) &nbsp;·&nbsp; [Releases](#recent-releases)
+
+<!-- AUTO:BADGES:START -->
+<p align="center">
+  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/version-v2.0.0-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.0.0" /></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D18-32d583?style=flat-square&logo=node.js&logoColor=white&labelColor=0f172a" alt="Node.js >= 18" />
+  <img src="https://img.shields.io/badge/runtime%20deps-0-38c9c0?style=flat-square&labelColor=0f172a" alt="0 Runtime Dependencies" />
+  <img src="https://img.shields.io/badge/policy-Zero%20CDP%20·%20Read--Only-a78bfa?style=flat-square&labelColor=0f172a" alt="Compliant" />
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-64748b?style=flat-square&labelColor=0f172a" alt="Platforms" />
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-f0b856?style=flat-square&labelColor=0f172a" alt="MIT License" /></a>
+</p>
+<!-- AUTO:BADGES:END -->
+
+<br />
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./screenshots/overview-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="./screenshots/overview-light.png" />
+  <img src="./screenshots/overview-dark.png" width="100%" alt="Agy-Borad Overview preview (adaptive dark/light)" />
+</picture>
+
+<sub>All screenshots are rendered offline from fictional demo sessions with zero personal paths or private conversations. GitHub repo name is <code>Agy-Borad</code>; the in-app Antigravity plugin remains <strong>本地用量看板</strong> (<code>local-usage-monitor</code>).</sub>
+
+</div>
+
+<br />
+
+> No CDP injection, no binary patching, no undocumented internal RPC probing, and no Keychain/OAuth token access. **Agy-Borad** runs purely on Antigravity's official `sidecar_sdk` and documented `agy usage --json` CLI, presenting local token usage, official 5-hour / weekly quotas, session context curves, and timing/error diagnostics inside a multi-layer frosted-glass sidebar.
+
+| Runtime Deps | Client Intrusion | Slope Calibration | Platforms |
+| :---: | :---: | :---: | :---: |
+| **0**<br><sub>Pure Node.js ESM</sub> | **0**<br><sub>Zero CDP · Zero Internal RPC</sub> | **99.99%**<br><sub>Live Δcost / Δused ratio</sub> | **macOS · Windows · Linux**<br><sub>Node.js ≥ 18 (22 LTS rec.)</sub> |
+
+---
+
+## Architecture & Compliance
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
+  <img src="./assets/architecture-dark.svg" width="100%" alt="Agy-Borad zero-intrusion architecture diagram" />
+</picture>
+</div>
+
+---
+
+## Four-Tab Tour
+
+- **Overview**: Period selector (`5h / Today / 7d / 30d / All`) inside the panel, smooth Bezier gradient sparklines, deterministic 8-color model breakdown (consistent across dual donuts), crisp fixed-`12px` CSS-Grid heatmap (`00–04时`–`20–24时`), `USD / CNY` toggle, and merged **App + CLI + `CHECKPOINT`** totals.
+- **Official Quota**: Auto-syncs both **Gemini** and **Claude & GPT** pools via `agy usage --json` every 45s, aligned strictly to official `[reset_time - window, reset_time]` cycles with live Δcost/Δused slope calibration and multi-device floor detection.
+- **Low-Quota Alert Modal**: Smooth frosted-glass modal triggers at startup and each threshold crossing (`25% / 20% / 15% / 10% / 5% / 0%` exhausted).
+- **Sessions & Timing/Errors**: Official conversation title decoding, searchable token ranking, context growth chart, latency metrics (avg / P50 / P95 / max), 24h distribution, 28d health timeline, and exact-second error log with conversation jump.
+
+<p align="center">
+  <img src="./screenshots/quota-dark.png" width="49%" alt="Official dual-pool quota view" />
+  <img src="./screenshots/alert-dark.png" width="49%" alt="Low-quota alert modal" />
+</p>
+
+<p align="center">
+  <img src="./screenshots/sessions-dark.png" width="49%" alt="Session ranking and context window chart" />
+  <img src="./screenshots/timing-dark.png" alt="Timing and error diagnostics" width="49%" />
+</p>
+
+---
+
+## Quick Install
+
+Requires **Node.js ≥ 18** and **Git** (plus authenticated `agy` CLI for automatic official quota sync).
+
+**macOS / Linux:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/Baicaioo1/Agy-Borad/main/install.sh | sh
+```
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/Baicaioo1/Agy-Borad/main/install.ps1 | iex
+```
+
+One-click in-panel **Hot Update** pulls directly over zero-auth public HTTPS (`raw.githubusercontent.com` + GitHub REST API), falls back to local git / `gh api`, and automatically migrates legacy `local-usage-monitor` repo metadata.
+
+---
+
+## Reference Model Pricing
+
+> Auto-synced from `sidecars/monitor/parser.mjs` by `scripts/sync-readme.mjs` (USD per 1M tokens, output includes thinking).
+
+<!-- AUTO:PRICING:START -->
+| Model Family | Quota Pool | Input ($/1M) | Cache Read ($/1M) | Output ($/1M) | Notes |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `gemini-4-carbon` | Gemini | $4.00 | $0.20 | $20.00 | Promo before 2026-12-01: $2.00 / $0.10 / $10.00 |
+| `gemini-4-neon` | Gemini | $3.00 | $0.15 | $15.00 | Standard API rate |
+| `gemini-4-hydrogen` | Gemini | $1.50 | $0.075 | $7.50 | Standard API rate |
+| `gemini-flash` | Gemini | $0.30 | $0.03 | $2.50 | Standard API rate |
+| `gemini-pro` | Gemini | $1.25 | $0.125 | $10.00 | Standard API rate |
+| `claude-opus-5-5` | Claude & GPT | $4.00 | $0.20 | $20.00 | Standard API rate |
+| `claude-sonnet-5-5` | Claude & GPT | $2.00 | $0.10 | $10.00 | Standard API rate |
+| `claude-opus` | Claude & GPT | $5.00 | $0.50 | $25.00 | Standard API rate |
+| `claude-sonnet` | Claude & GPT | $3.00 | $0.30 | $15.00 | Standard API rate |
+| `claude-haiku` | Claude & GPT | $0.80 | $0.08 | $4.00 | Standard API rate |
+<!-- AUTO:PRICING:END -->
+
+---
+
+## Recent Releases
+
+> Auto-synced from `CHANGELOG.md` via GitHub Actions.
+
+<!-- AUTO:RELEASES:START -->
+### v2.0.0 — 2026-12-19
+- **Public Release & Rename**: Renamed repository to public `Baicaioo1/Agy-Borad` (plugin/app display name remains `本地用量看板` / `local-usage-monitor`), with zero-auth public HTTPS hot-update support (`raw.githubusercontent.com` + GitHub REST API) and seamless migration from legacy `local-usage-monitor` installs.
+- **Multi-Layer Frosted-Glass UI Refactor**: Sculpted floating glass header with live status pill and full-width 4-column icon tab bar; moved Overview period selector inside the Overview panel; added ultra-subtle SVG glass grain, recessed glass wells, smooth panel transitions, and cubic-Bezier gradient sparklines.
+- **Illustrated Docs & Auto-Sync Pipeline**: Added 2x fictional demo screenshots (Dark / Light / Quota / Alert / Sessions / Timing), adaptive dark/light architecture SVGs, one-command `install.sh` / `install.ps1` installers, bilingual README (`README.md` + `docs/README.en.md`), and GitHub Actions auto-sync (`scripts/sync-readme.mjs`).
+
+### v1.3.3 — 2026-12-19
+- **Windows Sidecar Startup Fix**: Added dynamic `loadSidecarSdk()` fallback resolver in `main.mjs` and aligned Windows `sidecar.json` `"command"` to `"node"` when `node` is on `PATH` (matching Google's official `swarm` sidecar), plus built-in syntax, SDK, and `sidecar.log` diagnostics in `install.mjs`.
+
+### v1.3.2 — 2026-12-19
+- **VisionOS Smoked Frosted-Glass & Deterministic 8-Color Palette**: Introduced deep obsidian ambient mesh with macOS Light Vibrancy acrylic mode and deterministic per-model colors across dual donuts and model tables (eliminating color swaps and error-red confusion).
+
+### v1.3.1 — 2026-12-19
+- **Low-Quota Alert Modal & CSS-Grid Heatmap**: Added smooth 25% / 20% / 15% / 10% / 5% / 0% low-quota alert modal (triggers on Antigravity launch and threshold crossings), replaced SVG heatmap axis labels with crisp fixed `12px` CSS-Grid time labels (`00–04时`–`20–24时`), and hardened startup error handling.
+
+Full history → [CHANGELOG.md](../CHANGELOG.md)
+<!-- AUTO:RELEASES:END -->
+
+---
+
+## License
+
+[MIT License](../LICENSE)

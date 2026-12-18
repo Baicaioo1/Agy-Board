@@ -1,39 +1,194 @@
-# 本地用量看板 (`local-usage-monitor`)
+<div align="center">
 
-基于 Antigravity 官方 `sidecar_sdk` 构建的深/浅双色 Obsidian 暗黑玻璃质感中文侧边栏看板，支持 macOS、Windows 与 Linux。
+<img src="assets/logo.svg" width="84" height="84" alt="Agy-Borad Logo" />
 
-## 合规与安全设计
-- **零运行时侵入**：不开启 `--remote-debugging-port`，不进行 CDP 注入，不修改 `app.asar` 或宿主任何文件。
-- **零未公开接口**：不扫描二进制，不调用未公开的内部 Language Server RPC，不读取 OAuth/钥匙串凭据。
-- **默认零外网请求**：常规运行 100% 本地只读 `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` 与 `~/.gemini/antigravity/annotations/*.pbtxt`；仅在你主动点击「热更新」时连接 GitHub 拉取更新。
+# Agy-Borad
 
-## 核心功能（四分栏）
-- **概览**：`5h / 今日 / 7天 / 30天 / 累计` 切换与 `USD / CNY` 币种切换；完整覆盖 **App + CLI** 本地日志及上下文压缩（`CHECKPOINT`）消耗，按最新官方 Gemini 4 / Claude 5.5 标准费率精准统计请求、Token、缓存命中率、估算费用、各精确模型明细、28 天无背景热力图、双环形图与每日堆叠柱状图。
-- **额度统计**：通过官方 `agy usage --json` 自动实时同步 **Gemini 模型组** 与 **Claude & GPT 模型组** 的 5 小时与每周官方剩余百分比与精确重置倒计时，严格按官方重置周期筛选对应模型组消耗，并结合实时扣减增量自动反推 100% 满额 Token 与等价价格（自动识别多设备共用账号）。
-- **会话排行**：独立分栏查看任意选中会话（读取官方侧边栏标题）的上下文成长曲线与多维排行榜（支持按 `总 Token / 上下文 / 输出 / 最近` 排序、标题检索与一键联动）。
-- **耗时与错误**：统计请求响应耗时（均值 / P50 / P95 / 峰值）、各模型响应耗时排行、24 小时请求与错误分布、28 天模型健康时间线、错误类型分布及带精确时间戳与会话跳转的错误明细。
+**本地用量看板 · 100% 合规的 Google Antigravity 烟熏毛玻璃用量与官方额度侧边栏**
 
-## 安装到其他 Mac / Windows 电脑
+**简体中文（当前）** &nbsp;·&nbsp; [English](./docs/README.en.md)
 
-前置条件：目标电脑已安装 **Node.js ≥ 18**（终端运行 `node -v` 确认）。
+[快速安装](#快速安装) &nbsp;·&nbsp; [架构与合规](#架构与合规设计) &nbsp;·&nbsp; [功能一览](#四分栏图文一览) &nbsp;·&nbsp; [费率表](#模型参考费率表) &nbsp;·&nbsp; [更新记录](#近期更新)
 
-### macOS（终端）
+<!-- AUTO:BADGES:START -->
+<p align="center">
+  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.0.0-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.0.0" /></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D18-32d583?style=flat-square&logo=node.js&logoColor=white&labelColor=0f172a" alt="Node.js >= 18" />
+  <img src="https://img.shields.io/badge/%E5%A4%96%E9%83%A8%E4%BE%9D%E8%B5%96-0-38c9c0?style=flat-square&labelColor=0f172a" alt="0 Runtime Dependencies" />
+  <img src="https://img.shields.io/badge/%E5%90%88%E8%A7%84-%E9%9B%B6%E9%A3%8E%E6%8E%A7%20%C2%B7%20%E9%9B%B6CDP-a78bfa?style=flat-square&labelColor=0f172a" alt="Compliant" />
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-64748b?style=flat-square&labelColor=0f172a" alt="Platforms" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MIT-f0b856?style=flat-square&labelColor=0f172a" alt="MIT License" /></a>
+</p>
+<!-- AUTO:BADGES:END -->
+
+<br />
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/overview-light.png" />
+  <img src="docs/screenshots/overview-dark.png" width="100%" alt="Agy-Borad 本地用量看板 概览界面预览（深浅自适应）" />
+</picture>
+
+<sub>以上预览均由离线演示脚本基于虚构工程会话自动渲染，不包含任何真实用户数据或个人路径。仓库名为 <code>Agy-Borad</code>，Antigravity 客户端内插件与侧边栏名称保持 <strong>本地用量看板</strong>（<code>local-usage-monitor</code>）。</sub>
+
+</div>
+
+<br />
+
+> 无需 CDP 注入、无需魔改客户端、无需抓取未公开内部 RPC，也不读取任何钥匙串或 OAuth 凭据。**Agy-Borad** 基于官方 `sidecar_sdk` 与公开 CLI `agy usage --json` 构建，以多层烟熏毛玻璃质感实时呈现本地 Token 消耗、官方 5h / 周额度、会话上下文与耗时错误分布。
+
+| 外部依赖 | 客户端侵入 / 风控 | 实测斜率校准 | 支持平台 |
+| :---: | :---: | :---: | :---: |
+| **0**<br><sub>纯原生 Node.js ESM</sub> | **0**<br><sub>零 CDP · 零内部 RPC · 零补丁</sub> | **99.99%**<br><sub>官方 Δcost / Δused 实时反推</sub> | **macOS · Windows · Linux**<br><sub>Node.js ≥ 18（推荐 22 LTS）</sub> |
+
+---
+
+## 架构与合规设计
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
+  <img src="docs/assets/architecture-dark.svg" width="100%" alt="Agy-Borad 零侵入合规架构图" />
+</picture>
+</div>
+
+| 维度 | Agy-Borad（本地用量看板） | CDP 注入 / 内部 RPC 抓包工具 |
+| :--- | :---: | :---: |
+| `--remote-debugging-port` / CDP 注入 | **不需要（0）** | 通常开启调试端口并注入 JS |
+| 修改 `app.asar` / 客户端文件 | **不需要（0）** | 可能修改宿主资源 |
+| 调用未公开内部 Language Server RPC | **不需要（0）** | 探测本地端口与内部接口 |
+| 读取 OAuth / Keychain 凭据 | **不需要（0）** | 部分工具直接读取令牌 |
+| 官方额度来源 | 官方 CLI `agy usage --json` | 内部私有协议 |
+| 网络监听范围 | 仅 `127.0.0.1` 回环网关 | 视实现而定 |
+
+---
+
+## 四分栏图文一览
+
+### 1. 概览 — 多层毛玻璃指标卡、各精确模型消耗、透明热力图与双环形图
+- 周期选择器（`5h / 今日 / 7天 / 30天 / 累计`）内聚至概览顶部，全局头部保持克制清爽。
+- 三次贝塞尔渐变折线卡、固定 8 色模型映射（双环形图同模型颜色完全一致）、固定 `12px` 时段轴 CSS-Grid 热力图（`00–04时`–`20–24时`）以及 `USD / CNY` 实时切换。
+- 完整合并 **App + CLI** 本地日志及上下文压缩（`CHECKPOINT`）真实 Token 消耗。
+
+### 2. 额度统计 — 官方双模型池实时同步 + 实测扣减斜率校准
+<p align="center">
+  <img src="docs/screenshots/quota-dark.png" width="96%" alt="Agy-Borad 官方双模型池额度统计" />
+</p>
+
+- 每 45 秒自动调用官方 `agy usage --json` 同步 **Gemini 模型组** 与 **Claude & GPT 模型组** 的 5 小时与周剩余额度及精确重置倒计时（支持手动点「同步官方额度」）。
+- 严格按官方 `[reset_time - window, reset_time]` 周期归集消耗，并自动通过实时扣减斜率 $\Delta\text{cost} / \Delta\text{used}$ 校准 100% 满额 Token 与等价价格，多设备共用账号时自动标注下限参考。
+
+### 3. 低额度阶梯预警弹窗 — `25% / 20% / 15% / 10% / 5% / 0%`
+<p align="center">
+  <img src="docs/screenshots/alert-dark.png" width="88%" alt="Agy-Borad 低额度预警弹窗" />
+</p>
+
+- 启动 Antigravity 时自动检测当前官方剩余额度，低于 **25%** 即以丝滑磨砂动画弹窗提醒；每跨过下一档（**20% / 15% / 10% / 5%**）再次提醒，降至 **0%** 显示红警「已耗尽」，点击「查看额度详情」直达对应模型池。
+
+### 4. 会话排行 & 耗时与错误 — 上下文曲线与精确到秒排错日志
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/sessions-dark.png" alt="Agy-Borad 会话排行与上下文曲线" /></td>
+    <td width="50%"><img src="docs/screenshots/timing-dark.png" alt="Agy-Borad 耗时与错误分析" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><strong>会话排行</strong>：解码官方中文标题、支持搜索排序与上下文曲线联动</sub></td>
+    <td align="center"><sub><strong>耗时与错误</strong>：均值/P50/P95/峰值耗时、24h 分布、健康时间线与秒级错误跳转</sub></td>
+  </tr>
+</table>
+
+---
+
+## 快速安装
+
+前置条件：已安装 **Node.js ≥ 18**（推荐 22 LTS）与 **Git**；如需自动同步官方实时额度，请同时安装并登录官方 `agy` CLI（`agy login`）。
+
+### 一键安装（推荐）
+
+**macOS / Linux：**
 ```bash
-git clone https://github.com/Baicaioo1/local-usage-monitor.git ~/local-usage-monitor
-node ~/local-usage-monitor/install.mjs
+curl -fsSL https://raw.githubusercontent.com/Baicaioo1/Agy-Borad/main/install.sh | sh
 ```
-（若目标 Mac 已登录 `gh` CLI，也可直接用 `gh repo clone Baicaioo1/local-usage-monitor ~/local-usage-monitor`。）
 
-### Windows（PowerShell）
+**Windows（PowerShell）：**
 ```powershell
-git clone https://github.com/Baicaioo1/local-usage-monitor.git "$env:USERPROFILE\local-usage-monitor"
-node "$env:USERPROFILE\local-usage-monitor\install.mjs"
+irm https://raw.githubusercontent.com/Baicaioo1/Agy-Borad/main/install.ps1 | iex
 ```
 
-### 后续一键热更新（免命令行）
-安装完成后，以后有新版本时只需在侧边栏面板右上角点击 **「热更新」** 按钮：
-- 自动对接 GitHub 仓库拉取最新文件并保留本机 `node` 路径；
-- 仅前端更新自动刷新页面，涉及后端更新自动重启 Sidecar 并自动重载，全程无需手动敲命令或重启 Antigravity。
-- 若使用私有仓库，请确保目标电脑已登录 `gh auth login` 或配置好 Git 凭据管理器（macOS Keychain / Windows Git Credential Manager）。
+<details>
+<summary>手动克隆安装 & 一键热更新说明</summary>
 
-安装完成后打开（或重启）Antigravity，进入 **Customizations → Installed** 确认 **「本地用量看板」** 已开启即可在侧边栏打开。
+#### 手动克隆
+```bash
+git clone --depth 1 https://github.com/Baicaioo1/Agy-Borad.git ~/Agy-Borad
+node ~/Agy-Borad/install.mjs
+```
+
+#### Windows 手动克隆
+```powershell
+git clone --depth 1 https://github.com/Baicaioo1/Agy-Borad.git "$env:USERPROFILE\Agy-Borad"
+node "$env:USERPROFILE\Agy-Borad\install.mjs"
+```
+
+#### 面板内一键热更新（零命令行）
+安装完成后，以后有新版本时只需点击看板右上角 **「热更新」** 按钮：
+- 公开仓库自动走零鉴权 HTTPS 拉取（无需配置 `gh` 或 Git 凭据，亦兼容本地 `git pull` / `gh api`）；
+- 自动识别并无缝迁移旧仓库名 `local-usage-monitor`；
+- Windows 端自动保持 `"command": "node"` 并内置 `sidecar_sdk` 动态兜底加载器与 `install.mjs` 启动诊断输出。
+
+安装后打开或重启 Antigravity，在 **Customizations → Installed** 确认 **「本地用量看板」** 已开启即可使用。
+</details>
+
+---
+
+## 模型参考费率表
+
+> 本表由 `scripts/sync-readme.mjs` 每次更新自动从 `sidecars/monitor/parser.mjs` 同步生成（仅用于本地等价费用估算，单位 USD / 1M Token，输出含思考 Token）。
+
+<!-- AUTO:PRICING:START -->
+| 模型族 | 所属额度池 | 输入 ($/1M) | 缓存读取 ($/1M) | 输出 ($/1M) | 备注 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `gemini-4-carbon` | Gemini | $4.00 | $0.20 | $20.00 | 2026-12-01 前促销价 $2.00 / $0.10 / $10.00 |
+| `gemini-4-neon` | Gemini | $3.00 | $0.15 | $15.00 | 标准 API 费率 |
+| `gemini-4-hydrogen` | Gemini | $1.50 | $0.075 | $7.50 | 标准 API 费率 |
+| `gemini-flash` | Gemini | $0.30 | $0.03 | $2.50 | 标准 API 费率 |
+| `gemini-pro` | Gemini | $1.25 | $0.125 | $10.00 | 标准 API 费率 |
+| `claude-opus-5-5` | Claude & GPT | $4.00 | $0.20 | $20.00 | 标准 API 费率 |
+| `claude-sonnet-5-5` | Claude & GPT | $2.00 | $0.10 | $10.00 | 标准 API 费率 |
+| `claude-opus` | Claude & GPT | $5.00 | $0.50 | $25.00 | 标准 API 费率 |
+| `claude-sonnet` | Claude & GPT | $3.00 | $0.30 | $15.00 | 标准 API 费率 |
+| `claude-haiku` | Claude & GPT | $0.80 | $0.08 | $4.00 | 标准 API 费率 |
+<!-- AUTO:PRICING:END -->
+
+---
+
+## 近期更新
+
+> 以下记录与顶部徽章、架构图版本号均由 GitHub Actions 在 `plugin.json`、`parser.mjs` 或 `CHANGELOG.md` 变更时自动同步。
+
+<!-- AUTO:RELEASES:START -->
+### v2.0.0 — 2026-12-19
+- **Public Release & Rename**: Renamed repository to public `Baicaioo1/Agy-Borad` (plugin/app display name remains `本地用量看板` / `local-usage-monitor`), with zero-auth public HTTPS hot-update support (`raw.githubusercontent.com` + GitHub REST API) and seamless migration from legacy `local-usage-monitor` installs.
+- **Multi-Layer Frosted-Glass UI Refactor**: Sculpted floating glass header with live status pill and full-width 4-column icon tab bar; moved Overview period selector inside the Overview panel; added ultra-subtle SVG glass grain, recessed glass wells, smooth panel transitions, and cubic-Bezier gradient sparklines.
+- **Illustrated Docs & Auto-Sync Pipeline**: Added 2x fictional demo screenshots (Dark / Light / Quota / Alert / Sessions / Timing), adaptive dark/light architecture SVGs, one-command `install.sh` / `install.ps1` installers, bilingual README (`README.md` + `docs/README.en.md`), and GitHub Actions auto-sync (`scripts/sync-readme.mjs`).
+
+### v1.3.3 — 2026-12-19
+- **Windows Sidecar Startup Fix**: Added dynamic `loadSidecarSdk()` fallback resolver in `main.mjs` and aligned Windows `sidecar.json` `"command"` to `"node"` when `node` is on `PATH` (matching Google's official `swarm` sidecar), plus built-in syntax, SDK, and `sidecar.log` diagnostics in `install.mjs`.
+
+### v1.3.2 — 2026-12-19
+- **VisionOS Smoked Frosted-Glass & Deterministic 8-Color Palette**: Introduced deep obsidian ambient mesh with macOS Light Vibrancy acrylic mode and deterministic per-model colors across dual donuts and model tables (eliminating color swaps and error-red confusion).
+
+### v1.3.1 — 2026-12-19
+- **Low-Quota Alert Modal & CSS-Grid Heatmap**: Added smooth 25% / 20% / 15% / 10% / 5% / 0% low-quota alert modal (triggers on Antigravity launch and threshold crossings), replaced SVG heatmap axis labels with crisp fixed `12px` CSS-Grid time labels (`00–04时`–`20–24时`), and hardened startup error handling.
+
+查看完整更新历史 → [CHANGELOG.md](./CHANGELOG.md)
+<!-- AUTO:RELEASES:END -->
+
+---
+
+## 自动维护与本地开发
+
+- **自动同步 README / 徽章 / 架构图**：`node scripts/sync-readme.mjs`（CI 校验：`node scripts/sync-readme.mjs --check`）
+- **重新生成脱敏演示截图**：`node scripts/capture-screenshots.mjs`（需本机安装 Google Chrome）
+- **开源协议**：[MIT License](./LICENSE)

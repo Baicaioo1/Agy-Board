@@ -47,6 +47,9 @@
   let alertCloseTimer = null;
   let alertFocusPool = 'gemini';
   let latestLowItems = [];
+  let urlShowAlert = false;
+  let urlHideAlert = false;
+  let urlAlertApplied = false;
 
   const $ = (id) => document.getElementById(id);
 
@@ -237,20 +240,27 @@
     for (const name of ['overview', 'quota', 'sessions', 'timing']) {
       $(`panel-${name}`).classList.toggle('hidden', name !== tab);
     }
-    $('overview-range-bar').classList.toggle('hidden', tab !== 'overview');
     hideTooltip();
   }
 
-  // Transparent dark hairline sparkline (NO background gradient fill)
+  // Smooth cubic-Bezier transparent sparkline with soft vertical glow (no card box)
   function renderSparkline(id, values, strokeColor) {
     const box = $(id);
     clearNode(box);
     const arr = Array.isArray(values) && values.length ? values : [0, 0];
-    const W = 220;
-    const H = 24;
+    const W = 240;
+    const H = 30;
     const maxV = Math.max(1e-9, ...arr);
     const hasData = arr.some((v) => v > 0);
+    const gradId = `sg-${id}`;
     const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+
+    const defs = svgEl('defs');
+    const grad = svgEl('linearGradient', { id: gradId, x1: '0%', y1: '0%', x2: '0%', y2: '100%' });
+    grad.appendChild(svgEl('stop', { offset: '0%', 'stop-color': strokeColor, 'stop-opacity': '0.28' }));
+    grad.appendChild(svgEl('stop', { offset: '100%', 'stop-color': strokeColor, 'stop-opacity': '0' }));
+    defs.appendChild(grad);
+    svg.appendChild(defs);
 
     // Subtle baseline hairline
     svg.appendChild(svgEl('line', {
@@ -258,14 +268,26 @@
       stroke: 'var(--chart-grid)', 'stroke-width': 1,
     }));
 
-    const pts = arr.map((v, i) => {
-      const x = 1 + ((W - 2) * i) / Math.max(1, arr.length - 1);
-      const y = hasData ? H - 3 - ((H - 6) * v) / maxV : H - 3;
-      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
+    const coords = arr.map((v, i) => ({
+      x: 1 + ((W - 2) * i) / Math.max(1, arr.length - 1),
+      y: hasData ? H - 3 - ((H - 8) * v) / maxV : H - 3,
+    }));
+
+    let lineD = `M${coords[0].x.toFixed(1)},${coords[0].y.toFixed(1)}`;
+    for (let i = 1; i < coords.length; i += 1) {
+      const prev = coords[i - 1];
+      const cur = coords[i];
+      const cx = (prev.x + cur.x) / 2;
+      lineD += ` C${cx.toFixed(1)},${prev.y.toFixed(1)} ${cx.toFixed(1)},${cur.y.toFixed(1)} ${cur.x.toFixed(1)},${cur.y.toFixed(1)}`;
+    }
+
+    if (hasData && coords.length >= 2) {
+      const areaD = `${lineD} L${coords[coords.length - 1].x.toFixed(1)},${H - 2} L${coords[0].x.toFixed(1)},${H - 2} Z`;
+      svg.appendChild(svgEl('path', { d: areaD, fill: `url(#${gradId})` }));
+    }
 
     svg.appendChild(svgEl('path', {
-      d: pts, fill: 'none', stroke: strokeColor, 'stroke-width': 1.5,
+      d: lineD, fill: 'none', stroke: strokeColor, 'stroke-width': 1.8,
       'stroke-linecap': 'round', 'stroke-linejoin': 'round',
     }));
     box.appendChild(svg);
@@ -1466,6 +1488,12 @@
     }
 
     if (stateDirty) saveAlertState(alertState);
+    if (urlShowAlert && !urlAlertApplied && lowList.length) {
+      urlAlertApplied = true;
+      openQuotaAlertModal(lowList, data.generatedAt);
+      return;
+    }
+    if (urlHideAlert) return;
     if (newlyTriggered.length && !alertModalOpen) {
       openQuotaAlertModal(newlyTriggered, data.generatedAt);
     }
@@ -1481,7 +1509,7 @@
     evaluateQuotaAlerts(data);
 
     if (data.pluginMeta) {
-      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v1.3.1';
+      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.0.0';
       const sha = data.pluginMeta.installedShort ? ` (${data.pluginMeta.installedShort})` : '';
       $('plugin-ver').textContent = `${ver}${sha}`;
     }
@@ -1632,6 +1660,12 @@
   }
 
   function init() {
+    const params = new URLSearchParams(window.location.search);
+    const paramTheme = params.get('theme');
+    const paramTab = params.get('tab');
+    urlShowAlert = params.get('showAlert') === '1';
+    urlHideAlert = params.get('hideAlert') === '1';
+
     let savedTheme = 'dark';
     try {
       const t = localStorage.getItem(STORAGE_KEYS.theme);
@@ -1641,7 +1675,10 @@
       const p = localStorage.getItem(STORAGE_KEYS.pool);
       if (p === 'gemini' || p === '3p') activePool = p;
     } catch {}
-    applyTheme(savedTheme);
+    applyTheme(paramTheme === 'light' || paramTheme === 'dark' ? paramTheme : savedTheme);
+    if (paramTab && ['overview', 'quota', 'sessions', 'timing'].includes(paramTab)) {
+      switchTab(paramTab);
+    }
     $('btn-currency').textContent = currency;
     for (const btn of document.querySelectorAll('[data-pool]')) {
       const on = btn.getAttribute('data-pool') === activePool;
@@ -1690,7 +1727,8 @@
 
     $('btn-auto').addEventListener('click', () => {
       autoRefresh = !autoRefresh;
-      $('btn-auto').textContent = autoRefresh ? '实时' : '暂停';
+      const lbl = $('btn-auto-label');
+      if (lbl) lbl.textContent = autoRefresh ? '实时' : '暂停';
       $('btn-auto').classList.toggle('active', autoRefresh);
     });
 

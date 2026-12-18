@@ -1,0 +1,42 @@
+name: Sync README & Architecture SVGs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - plugin.json
+      - CHANGELOG.md
+      - sidecars/monitor/parser.mjs
+      - scripts/sync-readme.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run sync-readme.mjs
+        run: node scripts/sync-readme.mjs
+
+      - name: Commit updated docs if changed
+        run: |
+          if git diff --quiet; then
+            echo "README and SVGs are already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md docs/README.en.md docs/assets/architecture-dark.svg docs/assets/architecture-light.svg
+          git commit -m "docs: auto-sync README badges, pricing & release notes [skip ci]"
+          git push

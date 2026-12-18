@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 280" width="900" height="280" fill="none">
+  <defs>
+    <linearGradient id="bg-l" x1="0" y1="0" x2="900" y2="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f2f5fc"/>
+      <stop offset="55%" stop-color="#edf1fa"/>
+      <stop offset="100%" stop-color="#eaf4f7"/>
+    </linearGradient>
+    <radialGradient id="glow1-l" cx="0.12" cy="0.08" r="0.55">
+      <stop offset="0%" stop-color="#6392ff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#6392ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2-l" cx="0.88" cy="0.92" r="0.5">
+      <stop offset="0%" stop-color="#54cec8" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#54cec8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="card-l" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.66"/>
+    </linearGradient>
+    <linearGradient id="accent-l" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="50%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+    <marker id="arr-l" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 8 5 L 1 9" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect width="900" height="280" rx="18" fill="url(#bg-l)"/>
+  <rect width="900" height="280" rx="18" fill="url(#glow1-l)"/>
+  <rect width="900" height="280" rx="18" fill="url(#glow2-l)"/>
+  <rect x="0.75" y="0.75" width="898.5" height="278.5" rx="17.25" stroke="#0f172a" stroke-opacity="0.10" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="34" y="38" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'PingFang SC', sans-serif" font-size="14" font-weight="700" fill="#111318">Agy-Borad Architecture</text>
+  <rect x="198" y="23" width="58" height="21" rx="10.5" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-opacity="0.35"/>
+  <text id="arch-ver" x="227" y="37" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" fill="#1d4ed8">v2.0.0</text>
+  <text x="866" y="38" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif" font-size="11.5" fill="#52607a">100% Official Sidecar SDK · Read-Only Local Data Flow</text>
+
+  <!-- Column 1 -->
+  <rect x="34" y="64" width="234" height="148" rx="14" fill="url(#card-l)" stroke="#0f172a" stroke-opacity="0.10"/>
+  <text x="52" y="88" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif" font-size="11" font-weight="700" fill="#1d4ed8" letter-spacing="0.06em">1. OFFICIAL SOURCES</text>
+  <rect x="50" y="102" width="202" height="44" rx="9" fill="#0f172a" fill-opacity="0.04" stroke="#0f172a" stroke-opacity="0.08"/>
+  <text x="64" y="121" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#111318">App &amp; CLI Local Logs</text>
+  <text x="64" y="137" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#52607a">transcript.jsonl · *.pbtxt</text>
+
+  <rect x="50" y="155" width="202" height="44" rx="9" fill="#0f172a" fill-opacity="0.04" stroke="#0f172a" stroke-opacity="0.08"/>
+  <text x="64" y="174" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#111318">Official CLI Quota</text>
+  <text x="64" y="190" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#15803d">agy usage --json (45s)</text>
+
+  <line x1="276" y1="138" x2="322" y2="138" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-l)"/>
+
+  <!-- Column 2 -->
+  <rect x="332" y="64" width="236" height="148" rx="14" fill="url(#card-l)" stroke="#2563eb" stroke-opacity="0.28"/>
+  <text x="350" y="88" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif" font-size="11" font-weight="700" fill="#6d28d9" letter-spacing="0.06em">2. SIDECAR ENGINE</text>
+  <rect x="348" y="102" width="204" height="29" rx="7" fill="#0f172a" fill-opacity="0.04" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="362" y="121" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif" font-size="11.5" font-weight="600" fill="#111318">Parser + CHECKPOINT + CLI Merge</text>
+  <rect x="348" y="137" width="204" height="29" rx="7" fill="#0f172a" fill-opacity="0.04" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="362" y="156" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif" font-size="11.5" font-weight="600" fill="#111318">Live Δcost / Δused Slope Calibrator</text>
+  <rect x="348" y="172" width="204" height="29" rx="7" fill="#0f172a" fill-opacity="0.04" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="362" y="191" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif" font-size="11.5" font-weight="600" fill="#111318">Zero-Dep HTTPS / gh Hot-Updater</text>
+
+  <line x1="576" y1="138" x2="622" y2="138" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-l)"/>
+
+  <!-- Column 3 -->
+  <rect x="632" y="64" width="234" height="148" rx="14" fill="url(#card-l)" stroke="#0f172a" stroke-opacity="0.10"/>
+  <text x="650" y="88" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif" font-size="11" font-weight="700" fill="#0f766e" letter-spacing="0.06em">3. FROSTED GLASS UI</text>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#111318">
+    <rect x="648" y="102" width="97" height="44" rx="9" fill="#2563eb" fill-opacity="0.10" stroke="#2563eb" stroke-opacity="0.28"/>
+    <text x="696.5" y="128" text-anchor="middle">概览 · KPI</text>
+    <rect x="753" y="102" width="97" height="44" rx="9" fill="#15803d" fill-opacity="0.10" stroke="#15803d" stroke-opacity="0.28"/>
+    <text x="801.5" y="128" text-anchor="middle">额度统计</text>
+    <rect x="648" y="155" width="97" height="44" rx="9" fill="#7c3aed" fill-opacity="0.10" stroke="#7c3aed" stroke-opacity="0.28"/>
+    <text x="696.5" y="181" text-anchor="middle">会话排行</text>
+    <rect x="753" y="155" width="97" height="44" rx="9" fill="#b45309" fill-opacity="0.10" stroke="#b45309" stroke-opacity="0.28"/>
+    <text x="801.5" y="181" text-anchor="middle">耗时与错误</text>
+  </g>
+
+  <!-- Bottom Bar -->
+  <rect x="34" y="229" width="832" height="32" rx="9" fill="#ffffff" fill-opacity="0.72" stroke="url(#accent-l)" stroke-opacity="0.40"/>
+  <text x="450" y="249" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" fill="#334155">ZERO CDP  ·  ZERO INTERNAL RPC  ·  ZERO CLIENT PATCHING  ·  ZERO KEYCHAIN / OAUTH ACCESS  ·  LOOPBACK ONLY (127.0.0.1)</text>
+</svg>

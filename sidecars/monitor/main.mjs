@@ -54,7 +54,7 @@ let scanner = null;
 let updater = null;
 let quotaMonitor = null;
 let readInstallMeta = () => ({ repo: '', branch: 'main', installedCommit: '' });
-let readInstalledVersion = () => '1.3.3';
+let readInstalledVersion = () => '2.0.0';
 let readyStarted = false;
 
 function scheduleHardRestart() {
@@ -91,7 +91,19 @@ async function loadModules({ startQuotaNow = false } = {}) {
   readInstallMeta = updaterMod.readInstallMeta;
   readInstalledVersion = updaterMod.readInstalledVersion;
 
-  if (typeof parserMod.createOfficialQuotaMonitor === 'function') {
+  if (process.env.AGY_DEMO_QUOTA_JSON) {
+    try {
+      const demoSnap = JSON.parse(process.env.AGY_DEMO_QUOTA_JSON);
+      quotaMonitor = {
+        start() {},
+        stop() {},
+        async refresh() { return demoSnap; },
+        getSnapshot() { return demoSnap; },
+      };
+    } catch (err) {
+      console.error('[sidecar] invalid AGY_DEMO_QUOTA_JSON:', err?.message || err);
+    }
+  } else if (typeof parserMod.createOfficialQuotaMonitor === 'function') {
     quotaMonitor = parserMod.createOfficialQuotaMonitor({
       getLocalBucketUsage: (poolId, startMs, endMs) => scanner.getLocalBucketUsage(poolId, startMs, endMs),
     });

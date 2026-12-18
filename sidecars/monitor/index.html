@@ -13,11 +13,11 @@
   <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
 
   <div class="shell">
-    <!-- Top Obsidian Header + 4-Tab Bar -->
+    <!-- Top Sculpted Floating Glass Header + Full-Width Icon Tab Bar -->
     <header class="topbar surface">
       <div class="topbar-row">
         <div class="brand">
-          <svg class="brand-logo" width="18" height="18" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+          <svg class="brand-logo" width="20" height="20" viewBox="0 0 128 128" fill="none" aria-hidden="true">
             <defs>
               <linearGradient id="hdr-b1" x1="28" y1="112" x2="28" y2="66" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stop-color="#1E40AF"/>
@@ -39,7 +39,10 @@
             <rect x="88" y="16" width="24" height="96" rx="8" fill="url(#hdr-b3)"/>
           </svg>
           <h1>本地用量看板</h1>
-          <span class="tag tag-subtle">只读本地</span>
+          <button type="button" id="btn-auto" class="live-pill active" title="每 5 秒自动刷新，点击暂停/恢复">
+            <i class="live-dot" aria-hidden="true"></i>
+            <span id="btn-auto-label">实时</span>
+          </button>
         </div>
 
         <div class="toolbar-actions">
@@ -53,33 +56,38 @@
               <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
             </svg>
           </button>
-          <button type="button" id="btn-update" class="btn btn-subtle" title="从 GitHub 私有仓库一键热更新">
+          <button type="button" id="btn-update" class="btn btn-subtle" title="从 GitHub 仓库一键热更新">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
             <span id="btn-update-label">热更新</span>
           </button>
-          <button type="button" id="btn-auto" class="btn btn-subtle active" title="每 5 秒实时刷新">实时</button>
-          <button type="button" id="btn-refresh" class="btn btn-accent" title="立即刷新">刷新</button>
+          <button type="button" id="btn-refresh" class="btn btn-icon btn-accent" title="立即刷新" aria-label="立即刷新">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+            </svg>
+          </button>
         </div>
       </div>
 
-      <div class="nav-row">
-        <nav class="nav-tabs" role="tablist" aria-label="主导航分栏">
-          <button type="button" class="nav-tab active" data-tab="overview" role="tab" aria-selected="true">概览</button>
-          <button type="button" class="nav-tab" data-tab="quota" role="tab" aria-selected="false">额度统计</button>
-          <button type="button" class="nav-tab" data-tab="sessions" role="tab" aria-selected="false">会话排行</button>
-          <button type="button" class="nav-tab" data-tab="timing" role="tab" aria-selected="false">耗时与错误</button>
-        </nav>
-
-        <div id="overview-range-bar" class="segmented" role="tablist" aria-label="概览统计周期">
-          <button type="button" class="seg-btn" data-range="5h" role="tab" aria-selected="false">5h</button>
-          <button type="button" class="seg-btn" data-range="today" role="tab" aria-selected="false">今日</button>
-          <button type="button" class="seg-btn" data-range="last7d" role="tab" aria-selected="false">7天</button>
-          <button type="button" class="seg-btn" data-range="last30d" role="tab" aria-selected="false">30天</button>
-          <button type="button" class="seg-btn active" data-range="allTime" role="tab" aria-selected="true">累计</button>
-        </div>
-      </div>
+      <nav class="nav-tabs" role="tablist" aria-label="主导航分栏">
+        <button type="button" class="nav-tab active" data-tab="overview" role="tab" aria-selected="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>概览</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="quota" role="tab" aria-selected="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 12 19 5"/><path d="M12 2v4"/><path d="M22 12h-4"/></svg>
+          <span>额度统计</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="sessions" role="tab" aria-selected="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M3 12h12"/><path d="M3 18h8"/><circle cx="19" cy="15" r="3"/></svg>
+          <span>会话排行</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="timing" role="tab" aria-selected="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>耗时与错误</span>
+        </button>
+      </nav>
     </header>
 
     <div id="update-banner" class="notice-bar hidden" role="status" aria-live="polite">
@@ -91,6 +99,17 @@
 
     <!-- ==================== TAB 1: 概览 (Homepage) ==================== -->
     <main id="panel-overview" class="tab-panel" role="tabpanel">
+      <div class="range-bar surface">
+        <span class="range-bar-label">统计周期</span>
+        <div id="overview-range-bar" class="segmented" role="tablist" aria-label="概览统计周期">
+          <button type="button" class="seg-btn" data-range="5h" role="tab" aria-selected="false">5h</button>
+          <button type="button" class="seg-btn" data-range="today" role="tab" aria-selected="false">今日</button>
+          <button type="button" class="seg-btn" data-range="last7d" role="tab" aria-selected="false">7天</button>
+          <button type="button" class="seg-btn" data-range="last30d" role="tab" aria-selected="false">30天</button>
+          <button type="button" class="seg-btn active" data-range="allTime" role="tab" aria-selected="true">累计</button>
+        </div>
+      </div>
+
       <section class="kpi-grid" aria-label="核心概览指标">
         <article class="surface kpi-card">
           <div class="kpi-head">
@@ -486,7 +505,7 @@
 
     <footer class="footer">
       <span>本地日志（App + CLI，含压缩）· 官方额度由 <strong>agy usage</strong> 实时读取 · 标准 API 费率估算</span>
-      <span class="footer-right tabular"><span id="plugin-ver">v1.3.3</span> · <span id="updated-at">刷新 -</span></span>
+      <span class="footer-right tabular"><span id="plugin-ver">v2.0.0</span> · <span id="updated-at">刷新 -</span></span>
     </footer>
   </div>
 

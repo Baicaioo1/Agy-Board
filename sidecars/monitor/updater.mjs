@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const PLUGIN_DIR = resolve(__dirname, '..', '..');
 export const META_PATH = join(PLUGIN_DIR, 'install_meta.json');
-export const DEFAULT_REPO = 'Baicaioo1/local-usage-monitor';
+export const DEFAULT_REPO = 'Baicaioo1/Agy-Borad';
+const LEGACY_REPOS = new Set(['baicaioo1/local-usage-monitor']);
 export const DEFAULT_BRANCH = 'main';
 
 const SHA_RE = /^[0-9a-f]{40}$/i;
@@ -147,9 +148,10 @@ export function readInstallMeta() {
   try {
     const parsed = JSON.parse(readFileSync(META_PATH, 'utf8'));
     if (!parsed || typeof parsed !== 'object') return defaults;
-    const repo = typeof parsed.repo === 'string' && REPO_RE.test(parsed.repo.trim())
+    const rawRepo = typeof parsed.repo === 'string' && REPO_RE.test(parsed.repo.trim())
       ? parsed.repo.trim()
       : DEFAULT_REPO;
+    const repo = LEGACY_REPOS.has(rawRepo.toLowerCase()) ? DEFAULT_REPO : rawRepo;
     const branch = typeof parsed.branch === 'string' && BRANCH_RE.test(parsed.branch.trim())
       ? parsed.branch.trim()
       : DEFAULT_BRANCH;
@@ -205,25 +207,11 @@ export async function checkRemoteHead(meta = readInstallMeta()) {
     }
   }
 
-  // 2. git ls-remote (uses macOS Keychain / Windows Git Credential Manager)
-  const repoUrl = `https://github.com/${repo}.git`;
-  const gitRes = await runFirstWorking(
-    gitCandidates(),
-    ['ls-remote', repoUrl, `refs/heads/${branch}`],
-    { timeoutMs: 10000 }
-  );
-  if (gitRes.ok) {
-    const m = /^([0-9a-f]{40})\b/i.exec(gitRes.stdout.trim());
-    if (m) {
-      return { ok: true, sha: m[1].toLowerCase(), via: 'git', repo, branch };
-    }
-  }
-
-  // 3. Public GitHub REST API fallback
+  // 2. Public GitHub REST API (zero auth required for public repos like Agy-Borad)
   try {
     const res = await fetch(`https://api.github.com/repos/${repo}/commits/${branch}`, {
       headers: {
-        'User-Agent': 'local-usage-monitor',
+        'User-Agent': 'Agy-Borad-local-usage-monitor',
         Accept: 'application/vnd.github.v3+json',
       },
       signal: AbortSignal.timeout(8000),
@@ -237,6 +225,20 @@ export async function checkRemoteHead(meta = readInstallMeta()) {
     }
   } catch {}
 
+  // 3. git ls-remote (uses macOS Keychain / Windows Git Credential Manager)
+  const repoUrl = `https://github.com/${repo}.git`;
+  const gitRes = await runFirstWorking(
+    gitCandidates(),
+    ['ls-remote', repoUrl, `refs/heads/${branch}`],
+    { timeoutMs: 10000 }
+  );
+  if (gitRes.ok) {
+    const m = /^([0-9a-f]{40})\b/i.exec(gitRes.stdout.trim());
+    if (m) {
+      return { ok: true, sha: m[1].toLowerCase(), via: 'git', repo, branch };
+    }
+  }
+
   const hint = ghRes.stderr || gitRes.stderr || ghRes.error || gitRes.error || '无法连接 GitHub';
   return {
     ok: false,
@@ -244,7 +246,7 @@ export async function checkRemoteHead(meta = readInstallMeta()) {
     via: '',
     repo,
     branch,
-    error: `检查更新失败（私有仓库请确认已登录 gh 或 Git 凭据）：${hint.trim().slice(0, 140)}`,
+    error: `检查更新失败（请检查网络连接或 GitHub 访问）：${hint.trim().slice(0, 140)}`,
   };
 }
 
@@ -291,6 +293,26 @@ async function fetchFilesViaGh(repo, targetSha) {
     files.set(rel, Buffer.from(b64, 'base64'));
   }
   return { files, via: 'gh-api' };
+}
+
+async function fetchFilesViaRawHttps(repo, targetSha) {
+  const files = new Map();
+  try {
+    const results = await Promise.all(UPDATABLE_FILES.map(async (rel) => {
+      const url = `https://raw.githubusercontent.com/${repo}/${targetSha}/${rel}`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Agy-Borad-local-usage-monitor' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${rel}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      return [rel, buf];
+    }));
+    for (const [rel, buf] of results) files.set(rel, buf);
+    return { files, via: 'raw-https' };
+  } catch {
+    return null;
+  }
 }
 
 async function fetchFilesViaTempClone(repo, branch, targetSha) {
@@ -381,6 +403,7 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
       const fetched =
         (await fetchFilesViaLocalRepo(meta.repoRoot, meta.branch, targetSha)) ||
         (await fetchFilesViaGh(meta.repo, targetSha)) ||
+        (await fetchFilesViaRawHttps(meta.repo, targetSha)) ||
         (await fetchFilesViaTempClone(meta.repo, meta.branch, targetSha));
 
       if (!fetched) {
@@ -388,7 +411,7 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
           ...status,
           ok: false,
           updated: false,
-          error: '拉取更新文件失败，请确认本机 gh 或 Git 已登录 GitHub 私有仓库权限。',
+          error: '拉取更新文件失败，请检查网络连接或稍后重试。',
         };
       }
 

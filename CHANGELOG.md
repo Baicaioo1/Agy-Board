@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to **Agy-Borad** (`local-usage-monitor` / **本地用量看板**) are documented in this file.
+
+## v2.0.0 — 2026-12-19
+- **Public Release & Rename**: Renamed repository to public `Baicaioo1/Agy-Borad` (plugin/app display name remains `本地用量看板` / `local-usage-monitor`), with zero-auth public HTTPS hot-update support (`raw.githubusercontent.com` + GitHub REST API) and seamless migration from legacy `local-usage-monitor` installs.
+- **Multi-Layer Frosted-Glass UI Refactor**: Sculpted floating glass header with live status pill and full-width 4-column icon tab bar; moved Overview period selector inside the Overview panel; added ultra-subtle SVG glass grain, recessed glass wells, smooth panel transitions, and cubic-Bezier gradient sparklines.
+- **Illustrated Docs & Auto-Sync Pipeline**: Added 2x fictional demo screenshots (Dark / Light / Quota / Alert / Sessions / Timing), adaptive dark/light architecture SVGs, one-command `install.sh` / `install.ps1` installers, bilingual README (`README.md` + `docs/README.en.md`), and GitHub Actions auto-sync (`scripts/sync-readme.mjs`).
+
+## v1.3.3 — 2026-12-19
+- **Windows Sidecar Startup Fix**: Added dynamic `loadSidecarSdk()` fallback resolver in `main.mjs` and aligned Windows `sidecar.json` `"command"` to `"node"` when `node` is on `PATH` (matching Google's official `swarm` sidecar), plus built-in syntax, SDK, and `sidecar.log` diagnostics in `install.mjs`.
+
+## v1.3.2 — 2026-12-19
+- **VisionOS Smoked Frosted-Glass & Deterministic 8-Color Palette**: Introduced deep obsidian ambient mesh with macOS Light Vibrancy acrylic mode and deterministic per-model colors across dual donuts and model tables (eliminating color swaps and error-red confusion).
+
+## v1.3.1 — 2026-12-19
+- **Low-Quota Alert Modal & CSS-Grid Heatmap**: Added smooth 25% / 20% / 15% / 10% / 5% / 0% low-quota alert modal (triggers on Antigravity launch and threshold crossings), replaced SVG heatmap axis labels with crisp fixed `12px` CSS-Grid time labels (`00–04时`–`20–24时`), and hardened startup error handling.
+
+## v1.3.0 — 2026-12-19
+- **Official Live Quota Auto-Sync & Accuracy Audit**: Integrated official `agy usage --json` polling for both **Gemini** and **Claude & GPT** pools with live delta-slope calibration (multi-device aware); updated Gemini 4 / Claude 5.5 standard API pricing; included `CHECKPOINT` compaction tokens and Antigravity CLI local logs; aligned quota cycles exactly to official reset windows.
+
+## v1.2.1 — 2026-12-19
+- **Icon Refresh**: Replaced rectangular teal icon with a transparent 3-bar blue gradient chart SVG across both plugin list and dashboard header.
+
+## v1.2.0 — 2026-12-19
+- **4-Tab Obsidian Redesign**: Split dashboard into **概览** (with exact per-model breakdown), **额度统计**, **会话排行**, and **耗时与错误** (avg/P50/P95/max latencies, 24h distribution, 28d health timeline, exact-second error log with conversation jump), with USD/CNY toggle and transparent dark charts.
+
+## v1.1.0 — 2026-12-19
+- **One-Click In-Panel Hot Updater**: Added `updater.mjs` supporting local git pull, `gh api`, and credentialed clone updates with atomic file replacement and in-process module hot-reloading.
+
+## v1.0.0 — 2026-12-18
+- **Initial Release**: Read-only Antigravity `sidecar_sdk` local usage dashboard with conversation title decoding, context window chart, 28-day heatmap, and token ranking.

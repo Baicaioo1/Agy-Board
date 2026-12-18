@@ -1,0 +1,12 @@
+{
+  "name": "local-usage-monitor",
+  "displayName": "本地用量看板",
+  "version": "1.0.0",
+  "description": "100% 官方合规的中文侧边栏本地用量看板：只读本地会话日志，实时展示当前上下文窗口、缓存命中率、压缩次数与按模型/按日 Token 消耗，零 CDP、零内部 RPC、零风控。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开本地用量看板查看当前会话上下文消耗",
+    "看看今天和近 7 天的 Token 消耗与缓存命中率",
+    "检查当前会话上下文是否接近需要 /compact"
+  ]
+}

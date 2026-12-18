@@ -43,6 +43,10 @@
   let updateHideTimer = null;
   let updating = false;
   let syncingQuota = false;
+  let authBusy = false;
+  let authPollTimer = null;
+  let authPollDeadline = 0;
+  let authDismissed = false;
   let alertModalOpen = false;
   let alertCloseTimer = null;
   let alertFocusPool = 'gemini';
@@ -768,6 +772,14 @@
       dot.className = 'dot dot-blue';
       titleEl.textContent = '正在读取官方实时额度…';
       metaEl.textContent = '首次同步约需 3–5 秒';
+    } else if (st.status === 'needs_login' || st.authState === 'not_logged_in') {
+      dot.className = 'dot dot-gold';
+      titleEl.textContent = 'agy CLI 未登录（已回退本地窗口）';
+      metaEl.textContent = st.error || '点击登录 agy CLI 后自动开启官方实时额度';
+    } else if (st.status === 'unavailable' || st.authState === 'not_installed') {
+      dot.className = 'dot dot-gold';
+      titleEl.textContent = '未安装 agy CLI（已回退本地窗口）';
+      metaEl.textContent = st.error || '安装并登录官方 agy CLI 后自动同步实时额度';
     } else {
       dot.className = 'dot dot-gold';
       titleEl.textContent = '未连接官方 CLI（已回退本地窗口）';
@@ -779,6 +791,7 @@
     }
 
     const pools = q.officialPools?.pools || [];
+    renderAuthAssistCard(st, pools.length);
     const overviewGrid = $('q-overview-grid');
     clearNode(overviewGrid);
 
@@ -1509,7 +1522,7 @@
     evaluateQuotaAlerts(data);
 
     if (data.pluginMeta) {
-      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.0.0';
+      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.1.0';
       const sha = data.pluginMeta.installedShort ? ` (${data.pluginMeta.installedShort})` : '';
       $('plugin-ver').textContent = `${ver}${sha}`;
     }
@@ -1606,6 +1619,316 @@
     }
   }
 
+  function copyText(text) {
+    const val = String(text || '');
+    if (!val) return Promise.resolve(false);
+    if (navigator.clipboard?.writeText) {
+      return navigator.clipboard.writeText(val).then(() => true).catch(() => fallbackCopyText(val));
+    }
+    return Promise.resolve(fallbackCopyText(val));
+  }
+
+  function fallbackCopyText(val) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function defaultCommandsForClient(st) {
+    if (st?.commands?.installAndLoginCmd) return st.commands;
+    const isWin = st?.platform === 'win32' || /Windows/i.test(navigator.userAgent || '');
+    if (isWin) {
+      return {
+        platform: 'win32',
+        installCmd: 'irm https://antigravity.google/cli/install.ps1 | iex',
+        loginCmd: 'agy login',
+        installAndLoginCmd: 'irm https://antigravity.google/cli/install.ps1 | iex; $env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; agy login',
+      };
+    }
+    return {
+      platform: 'unix',
+      installCmd: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+      loginCmd: 'agy login',
+      installAndLoginCmd: 'curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH" && agy login',
+    };
+  }
+
+  function stopAuthPolling() {
+    if (authPollTimer) {
+      clearInterval(authPollTimer);
+      authPollTimer = null;
+    }
+    authPollDeadline = 0;
+  }
+
+  function renderAuthFeedback(msg, tone = 'info', authUrl = '') {
+    const box = $('q-auth-feedback');
+    if (!box) return;
+    if (!msg && !authUrl) {
+      box.classList.add('hidden');
+      box.classList.remove('info', 'ok', 'err');
+      clearNode(box);
+      return;
+    }
+    clearNode(box);
+    box.classList.remove('hidden', 'info', 'ok', 'err');
+    if (tone === 'ok' || tone === 'err' || tone === 'info') box.classList.add(tone);
+    if (msg) box.appendChild(el('span', '', msg));
+    if (authUrl && /^https:\/\//i.test(authUrl)) {
+      const a = el('a', 'auth-url-link', '打开授权链接');
+      a.href = authUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      box.appendChild(a);
+      const copyUrlBtn = el('button', 'btn btn-xs', '复制链接');
+      copyUrlBtn.type = 'button';
+      copyUrlBtn.addEventListener('click', () => {
+        void copyText(authUrl).then((ok) => {
+          copyUrlBtn.textContent = ok ? '已复制' : '复制失败';
+          setTimeout(() => { copyUrlBtn.textContent = '复制链接'; }, 1600);
+        });
+      });
+      box.appendChild(copyUrlBtn);
+    }
+  }
+
+  function renderAuthAssistCard(st, poolCount) {
+    const assistBtn = $('btn-agy-assist');
+    const card = $('q-auth-card');
+    if (!assistBtn || !card) return;
+
+    if (st.status === 'ok') {
+      stopAuthPolling();
+      assistBtn.classList.add('hidden');
+      card.classList.add('hidden');
+      renderAuthFeedback('');
+      return;
+    }
+    if (st.status === 'loading') {
+      assistBtn.classList.add('hidden');
+      card.classList.add('hidden');
+      return;
+    }
+
+    const isNotLoggedIn = st.status === 'needs_login' || st.authState === 'not_logged_in';
+    const isNotInstalled = st.status === 'unavailable' || st.authState === 'not_installed';
+    const isErrorNoPools = st.status === 'error' && poolCount === 0;
+    if (!isNotLoggedIn && !isNotInstalled && !isErrorNoPools) {
+      assistBtn.classList.add('hidden');
+      card.classList.add('hidden');
+      return;
+    }
+
+    const cmds = defaultCommandsForClient(st);
+    const titleEl = $('q-auth-title');
+    const badgeEl = $('q-auth-badge');
+    const descEl = $('q-auth-desc');
+    const cmdEl = $('q-auth-cmd');
+    const primaryBtn = $('btn-auth-primary');
+    const termBtn = $('btn-auth-terminal');
+
+    if (isNotLoggedIn) {
+      assistBtn.textContent = '登录 agy CLI';
+      assistBtn.classList.remove('hidden');
+      titleEl.textContent = '登录官方 agy CLI 以同步实时额度';
+      badgeEl.textContent = '未登录';
+      badgeEl.className = 'tag tag-warn';
+      descEl.textContent = '已检测到本机 agy CLI，但尚未登录 Google 账号。完成后将自动同步 5 小时 / 周官方剩余额度与重置倒计时，并开启低额度弹窗预警。';
+      cmdEl.textContent = cmds.loginCmd || 'agy login';
+      if (!authBusy) {
+        primaryBtn.textContent = '一键浏览器登录';
+        primaryBtn.disabled = false;
+      }
+      termBtn.classList.remove('hidden');
+    } else if (isNotInstalled) {
+      assistBtn.textContent = '安装并登录 agy';
+      assistBtn.classList.remove('hidden');
+      titleEl.textContent = '安装并登录官方 agy CLI';
+      badgeEl.textContent = '未安装';
+      badgeEl.className = 'tag tag-subtle';
+      descEl.textContent = '概览、会话排行与耗时统计无需 CLI。如需读取官方精确剩余额度与重置倒计时，请在可见终端运行官方安装脚本并登录（100% 合规，零内部接口）。';
+      cmdEl.textContent = cmds.installAndLoginCmd;
+      if (!authBusy) {
+        primaryBtn.textContent = '在终端一键安装并登录';
+        primaryBtn.disabled = false;
+      }
+      termBtn.classList.add('hidden');
+    } else {
+      assistBtn.textContent = '协助登录 agy';
+      assistBtn.classList.remove('hidden');
+      titleEl.textContent = '重新登录或检测官方 agy CLI';
+      badgeEl.textContent = '待检测';
+      badgeEl.className = 'tag tag-warn';
+      descEl.textContent = st.error || '官方额度读取暂未成功，可尝试重新登录或检测状态。';
+      cmdEl.textContent = cmds.loginCmd || 'agy login';
+      if (!authBusy) {
+        primaryBtn.textContent = '一键浏览器登录';
+        primaryBtn.disabled = false;
+      }
+      termBtn.classList.remove('hidden');
+    }
+
+    if (authDismissed) {
+      card.classList.add('hidden');
+    } else {
+      card.classList.remove('hidden');
+    }
+
+    if (!authBusy && st.loginFlow) {
+      if (st.loginFlow.error) renderAuthFeedback(st.loginFlow.error, 'err', st.loginFlow.authUrl || '');
+      else if (st.loginFlow.message) renderAuthFeedback(st.loginFlow.message, 'info', st.loginFlow.authUrl || '');
+    }
+  }
+
+  function startAuthPolling() {
+    stopAuthPolling();
+    authPollDeadline = Date.now() + 180 * 1000;
+    authPollTimer = setInterval(async () => {
+      if (Date.now() > authPollDeadline) {
+        stopAuthPolling();
+        renderAuthFeedback('等待登录超时；完成授权后请点击「检测登录状态」。', 'info');
+        return;
+      }
+      try {
+        const fetcher = window.sidecar?.fetch || fetch;
+        const res = await fetcher('/api/quota/auth-status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        if (!res.ok) return;
+        const info = await res.json();
+        if (info.ok) {
+          stopAuthPolling();
+          renderAuthFeedback('登录成功，已自动同步官方实时额度！', 'ok');
+          await fetchAndRender();
+        } else if (info.loginFlow?.error) {
+          stopAuthPolling();
+          renderAuthFeedback(info.loginFlow.error, 'err', info.loginFlow.authUrl || '');
+        } else if (info.loginFlow?.authUrl) {
+          renderAuthFeedback(info.loginFlow.message || '请在浏览器完成 Google 账号授权…', 'info', info.loginFlow.authUrl);
+        }
+      } catch {}
+    }, 2500);
+  }
+
+  async function triggerAgyLogin() {
+    if (authBusy) return;
+    authBusy = true;
+    const primaryBtn = $('btn-auth-primary');
+    if (primaryBtn) { primaryBtn.disabled = true; primaryBtn.textContent = '启动登录中…'; }
+    renderAuthFeedback('正在调用官方 agy login，请稍候…', 'info');
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const res = await fetcher('/api/quota/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const info = await res.json().catch(() => ({}));
+      if (info.alreadyLoggedIn) {
+        renderAuthFeedback(info.message || '检测到已登录，已自动刷新额度！', 'ok');
+        await fetchAndRender();
+        return;
+      }
+      if (info.pending) {
+        const msg = info.loginFlow?.message || '已启动官方登录，请在弹出的浏览器中完成 Google 账号授权…';
+        renderAuthFeedback(msg, 'info', info.loginFlow?.authUrl || '');
+        startAuthPolling();
+        return;
+      }
+      if (info.code === 'NOT_INSTALLED') {
+        renderAuthFeedback(info.error || '本机尚未安装官方 agy CLI，请点击上方按钮安装并登录。', 'err');
+        await fetchAndRender();
+        return;
+      }
+      if (!info.ok) {
+        renderAuthFeedback(info.error || '无法启动浏览器登录，请点击「在终端中登录」完成授权。', 'err');
+        return;
+      }
+      renderAuthFeedback('登录流程已完成，正在同步官方实时额度…', 'ok');
+      await fetchAndRender();
+    } catch (err) {
+      renderAuthFeedback(`启动登录失败：${err?.message || String(err)}`, 'err');
+    } finally {
+      authBusy = false;
+      if (primaryBtn) {
+        primaryBtn.disabled = false;
+        const st = lastData?.quotaWindows?.officialStatus;
+        const isNotInstalled = st?.status === 'unavailable' || st?.authState === 'not_installed';
+        primaryBtn.textContent = isNotInstalled ? '在终端一键安装并登录' : '一键浏览器登录';
+      }
+    }
+  }
+
+  async function triggerOpenTerminal(action) {
+    if (authBusy) return;
+    authBusy = true;
+    const primaryBtn = $('btn-auth-primary');
+    const termBtn = $('btn-auth-terminal');
+    if (primaryBtn) primaryBtn.disabled = true;
+    if (termBtn) termBtn.disabled = true;
+    renderAuthFeedback('正在打开系统终端…', 'info');
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const res = await fetcher('/api/quota/open-terminal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const info = await res.json().catch(() => ({}));
+      if (info.ok) {
+        renderAuthFeedback(info.message || '已打开系统终端，完成后将自动同步…', 'info');
+        startAuthPolling();
+      } else {
+        renderAuthFeedback(info.error || '未能自动打开终端，请点击「复制命令」手动执行。', 'err');
+      }
+    } catch (err) {
+      renderAuthFeedback(`打开终端失败：${err?.message || String(err)}，请点击「复制命令」手动执行。`, 'err');
+    } finally {
+      authBusy = false;
+      if (primaryBtn) primaryBtn.disabled = false;
+      if (termBtn) termBtn.disabled = false;
+    }
+  }
+
+  async function triggerAuthRecheck() {
+    if (authBusy) return;
+    const btn = $('btn-auth-recheck');
+    if (btn) { btn.disabled = true; btn.textContent = '检测中…'; }
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const res = await fetcher('/api/quota/auth-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const info = await res.json().catch(() => ({}));
+      if (info.ok) {
+        stopAuthPolling();
+        renderAuthFeedback('已连接官方实时额度！', 'ok');
+      } else {
+        renderAuthFeedback(info.error || '仍未检测到登录状态，请完成授权后再试。', 'info');
+      }
+      await fetchAndRender();
+    } catch (err) {
+      renderAuthFeedback(`检测失败：${err?.message || String(err)}`, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '检测登录状态'; }
+    }
+  }
+
   async function triggerQuotaSync() {
     if (syncingQuota) return;
     syncingQuota = true;
@@ -1674,6 +1997,7 @@
       if (c === 'CNY' || c === 'USD') currency = c;
       const p = localStorage.getItem(STORAGE_KEYS.pool);
       if (p === 'gemini' || p === '3p') activePool = p;
+      authDismissed = sessionStorage.getItem('lum-auth-dismissed') === '1';
     } catch {}
     applyTheme(paramTheme === 'light' || paramTheme === 'dark' ? paramTheme : savedTheme);
     if (paramTab && ['overview', 'quota', 'sessions', 'timing'].includes(paramTab)) {
@@ -1706,6 +2030,41 @@
       if (activeTab === 'quota') void triggerQuotaSync();
     });
     $('btn-sync-quota').addEventListener('click', () => void triggerQuotaSync());
+    $('btn-agy-assist').addEventListener('click', () => {
+      authDismissed = false;
+      try { sessionStorage.removeItem('lum-auth-dismissed'); } catch {}
+      const st = lastData?.quotaWindows?.officialStatus;
+      const card = $('q-auth-card');
+      if (card) card.classList.remove('hidden');
+      if (st?.authState === 'not_logged_in' || st?.status === 'needs_login') {
+        void triggerAgyLogin();
+      } else if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    $('btn-auth-dismiss').addEventListener('click', () => {
+      authDismissed = true;
+      try { sessionStorage.setItem('lum-auth-dismissed', '1'); } catch {}
+      $('q-auth-card').classList.add('hidden');
+    });
+    $('btn-auth-copy').addEventListener('click', () => {
+      const cmd = $('q-auth-cmd')?.textContent || '';
+      const btn = $('btn-auth-copy');
+      void copyText(cmd).then((ok) => {
+        if (btn) {
+          btn.textContent = ok ? '已复制' : '复制失败';
+          setTimeout(() => { btn.textContent = '复制命令'; }, 1600);
+        }
+      });
+    });
+    $('btn-auth-primary').addEventListener('click', () => {
+      const st = lastData?.quotaWindows?.officialStatus;
+      const isNotInstalled = st?.status === 'unavailable' || st?.authState === 'not_installed';
+      if (isNotInstalled) void triggerOpenTerminal('install');
+      else void triggerAgyLogin();
+    });
+    $('btn-auth-terminal').addEventListener('click', () => void triggerOpenTerminal('login'));
+    $('btn-auth-recheck').addEventListener('click', () => void triggerAuthRecheck());
     $('btn-quota-alert').addEventListener('click', () => {
       if (latestLowItems.length && lastData) openQuotaAlertModal(latestLowItems, lastData.generatedAt);
     });

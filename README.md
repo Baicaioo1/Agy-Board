@@ -12,7 +12,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p align="center">
-  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.0.1-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.0.1" /></a>
+  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.1.0-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D18-32d583?style=flat-square&logo=node.js&logoColor=white&labelColor=0f172a" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/%E5%A4%96%E9%83%A8%E4%BE%9D%E8%B5%96-0-38c9c0?style=flat-square&labelColor=0f172a" alt="0 Runtime Dependencies" />
   <img src="https://img.shields.io/badge/%E5%90%88%E8%A7%84-%E9%9B%B6%E9%A3%8E%E6%8E%A7%20%C2%B7%20%E9%9B%B6CDP-a78bfa?style=flat-square&labelColor=0f172a" alt="Compliant" />
@@ -168,6 +168,11 @@ node "$env:USERPROFILE\Agy-Borad\install.mjs"
 > 以下记录与顶部徽章、架构图版本号均由 GitHub Actions 在 `plugin.json`、`parser.mjs` 或 `CHANGELOG.md` 变更时自动同步。
 
 <!-- AUTO:RELEASES:START -->
+### v2.1.0 — 2026-12-19
+- **In-Panel `agy` CLI Login & Install Assistant**: Added a contextual frosted-glass assist card and header action button in the **额度统计** tab whenever `agy` CLI is not installed or not signed in — supports one-click browser login (`agy login`), visible native Terminal / PowerShell launch for install or SSO login (Windows uses UTF-16LE `-EncodedCommand`, macOS uses Terminal.app, Linux detects installed terminal emulators), one-click command copy, clickable authorization URL fallback, and automatic status polling. Automatically stays hidden once signed in.
+- **Accurate Auth State Detection (`agy login --status`)**: Distinguishes `not_installed`, `not_logged_in`, and transient read errors via official `agy login --status`, exposing `/api/quota/auth-status`, `/api/quota/login`, and `/api/quota/open-terminal`.
+- **Windows Default `agy.exe` Discovery Fix**: Prepended `%LOCALAPPDATA%\agy\bin\agy.exe` (official Windows installer path) to `agyCandidates()` so freshly installed `agy` CLI is detected immediately without restarting Antigravity.
+
 ### v2.0.1 — 2026-12-19
 - **Windows Hot-Update & Installer Runtime Fix**: Added `isHostElectronExe()` guard in `sidecars/monitor/updater.mjs` and `install.mjs` so `sidecar.json` `"command"` keeps `"node"` (or any valid standalone Node path) and never writes `Antigravity.exe` / Electron GUI binaries (which exit immediately without host-injected `ELECTRON_RUN_AS_NODE=1` and cause `exited prematurely before becoming ready`); automatically self-heals corrupted `sidecar.json` entries on update.
 - **No-Node Windows Fallback in `install.ps1`**: Falls back to `$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe` with `ELECTRON_RUN_AS_NODE=1` when standalone `node.exe` is not on `PATH`; `install.mjs` also passes `ELECTRON_RUN_AS_NODE=1` during `--check` module syntax verification.
@@ -179,9 +184,6 @@ node "$env:USERPROFILE\Agy-Borad\install.mjs"
 
 ### v1.3.3 — 2026-12-19
 - **Windows Sidecar Startup Fix**: Added dynamic `loadSidecarSdk()` fallback resolver in `main.mjs` and aligned Windows `sidecar.json` `"command"` to `"node"` when `node` is on `PATH` (matching Google's official `swarm` sidecar), plus built-in syntax, SDK, and `sidecar.log` diagnostics in `install.mjs`.
-
-### v1.3.2 — 2026-12-19
-- **VisionOS Smoked Frosted-Glass & Deterministic 8-Color Palette**: Introduced deep obsidian ambient mesh with macOS Light Vibrancy acrylic mode and deterministic per-model colors across dual donuts and model tables (eliminating color swaps and error-red confusion).
 
 查看完整更新历史 → [CHANGELOG.md](./CHANGELOG.md)
 <!-- AUTO:RELEASES:END -->

@@ -241,7 +241,33 @@
             <button type="button" class="seg-btn" data-pool="3p" role="tab" aria-selected="false">Claude &amp; GPT</button>
           </div>
           <button type="button" id="btn-sync-quota" class="btn btn-xs" title="立即调用官方 agy usage 同步最新额度">同步官方额度</button>
+          <button type="button" id="btn-agy-assist" class="btn btn-xs btn-accent hidden" title="协助安装或登录官方 agy CLI">登录 agy CLI</button>
         </div>
+      </section>
+
+      <!-- Contextual Official agy CLI Install / Login Assist Card (auto-hidden when logged in) -->
+      <section id="q-auth-card" class="surface card auth-assist-card hidden" aria-label="官方 agy CLI 登录协助">
+        <div class="auth-assist-head">
+          <div class="head-left">
+            <span class="auth-assist-ico" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+            </span>
+            <h2 id="q-auth-title">连接官方 agy CLI 以同步实时额度</h2>
+            <span id="q-auth-badge" class="tag tag-warn">未登录</span>
+          </div>
+          <button type="button" id="btn-auth-dismiss" class="btn btn-xs" title="本次会话暂时收起提示">暂不连接</button>
+        </div>
+        <p id="q-auth-desc" class="auth-assist-desc"></p>
+        <div id="q-auth-cmd-wrap" class="auth-cmd-well">
+          <code id="q-auth-cmd" class="auth-cmd-code"></code>
+          <button type="button" id="btn-auth-copy" class="btn btn-xs">复制命令</button>
+        </div>
+        <div class="auth-assist-actions">
+          <button type="button" id="btn-auth-primary" class="btn btn-accent">一键浏览器登录</button>
+          <button type="button" id="btn-auth-terminal" class="btn">在终端中登录</button>
+          <button type="button" id="btn-auth-recheck" class="btn">检测登录状态</button>
+        </div>
+        <div id="q-auth-feedback" class="auth-feedback hidden" role="status" aria-live="polite"></div>
       </section>
 
       <!-- All 4 Official Buckets At-a-Glance -->
@@ -505,7 +531,7 @@
 
     <footer class="footer">
       <span>本地日志（App + CLI，含压缩）· 官方额度由 <strong>agy usage</strong> 实时读取 · 标准 API 费率估算</span>
-      <span class="footer-right tabular"><span id="plugin-ver">v2.0.1</span> · <span id="updated-at">刷新 -</span></span>
+      <span class="footer-right tabular"><span id="plugin-ver">v2.1.0</span> · <span id="updated-at">刷新 -</span></span>
     </footer>
   </div>
 

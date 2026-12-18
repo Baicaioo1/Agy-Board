@@ -54,7 +54,7 @@ let scanner = null;
 let updater = null;
 let quotaMonitor = null;
 let readInstallMeta = () => ({ repo: '', branch: 'main', installedCommit: '' });
-let readInstalledVersion = () => '2.0.1';
+let readInstalledVersion = () => '2.1.0';
 let readyStarted = false;
 
 function scheduleHardRestart() {
@@ -99,6 +99,40 @@ async function loadModules({ startQuotaNow = false } = {}) {
         stop() {},
         async refresh() { return demoSnap; },
         getSnapshot() { return demoSnap; },
+        async getAuthStatus() {
+          return {
+            ok: demoSnap.status === 'ok',
+            status: demoSnap.status || 'unavailable',
+            cliInstalled: demoSnap.cliInstalled ?? null,
+            authState: demoSnap.authState || 'unknown',
+            platform: demoSnap.platform || process.platform,
+            commands: {
+              platform: demoSnap.platform || process.platform,
+              installCmd: (demoSnap.platform || process.platform) === 'win32'
+                ? 'irm https://antigravity.google/cli/install.ps1 | iex'
+                : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+              loginCmd: 'agy login',
+              installAndLoginCmd: (demoSnap.platform || process.platform) === 'win32'
+                ? 'irm https://antigravity.google/cli/install.ps1 | iex; $env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; agy login'
+                : 'curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH" && agy login',
+            },
+            loginFlow: { active: false, mode: '', startedAtMs: 0, message: '', authUrl: '', error: '' },
+            error: demoSnap.error || '',
+          };
+        },
+        async startLogin() {
+          return {
+            ok: false,
+            error: '演示模式下不执行真实登录，请复制下方命令在终端运行。',
+          };
+        },
+        async openTerminalHelper() {
+          return {
+            ok: false,
+            manualOnly: true,
+            error: '演示模式下不启动系统终端。',
+          };
+        },
       };
     } catch (err) {
       console.error('[sidecar] invalid AGY_DEMO_QUOTA_JSON:', err?.message || err);
@@ -154,6 +188,18 @@ app.api('/api/quota/refresh', async () => {
   const snap = await quotaMonitor.refresh({ force: true });
   return { ok: snap.status === 'ok', quota: snap };
 }, 'POST');
+
+app.api('/api/quota/auth-status', async () => (
+  quotaMonitor?.getAuthStatus ? quotaMonitor.getAuthStatus() : { ok: false, error: 'quota monitor not loaded' }
+), 'POST');
+
+app.api('/api/quota/login', async () => (
+  quotaMonitor?.startLogin ? quotaMonitor.startLogin() : { ok: false, error: 'quota monitor not loaded' }
+), 'POST');
+
+app.api('/api/quota/open-terminal', async (data) => (
+  quotaMonitor?.openTerminalHelper ? quotaMonitor.openTerminalHelper(data?.action) : { ok: false, error: 'quota monitor not loaded' }
+), 'POST');
 
 app.api('/api/update/check', () => (updater ? updater.check() : { ok: false, error: 'updater initializing' }), 'POST');
 app.api('/api/update/apply', () => (updater ? updater.apply() : { ok: false, error: 'updater initializing' }), 'POST');

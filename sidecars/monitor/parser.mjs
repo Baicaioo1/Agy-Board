@@ -6,7 +6,7 @@
  *   - `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl` (if present)
  * Zero external network calls, zero CDP, zero undocumented RPCs, zero credential access.
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -908,12 +908,22 @@ function buildQuotaWindows(parsedList, currentNow, officialQuota = null) {
       refreshing: Boolean(officialQuota.refreshing),
       error: officialQuota.error || '',
       source: officialQuota.source || 'agy usage --json',
+      cliInstalled: officialQuota.cliInstalled ?? null,
+      authState: officialQuota.authState || 'unknown',
+      platform: officialQuota.platform || process.platform,
+      commands: officialQuota.commands || getOfficialAgyCommands(),
+      loginFlow: officialQuota.loginFlow || { active: false, mode: '', startedAtMs: 0, message: '', authUrl: '', error: '' },
     } : {
       status: 'unavailable',
       fetchedAtMs: 0,
       refreshing: false,
       error: '官方额度模块未启用',
       source: 'agy usage --json',
+      cliInstalled: null,
+      authState: 'unknown',
+      platform: process.platform,
+      commands: getOfficialAgyCommands(),
+      loginFlow: { active: false, mode: '', startedAtMs: 0, message: '', authUrl: '', error: '' },
     },
     officialPools,
     window5h: {
@@ -1459,6 +1469,7 @@ function agyCandidates() {
   if (process.platform === 'win32') {
     const localApp = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local');
     list.push(
+      join(localApp, 'agy', 'bin', 'agy.exe'),
       join(home, '.local', 'bin', 'agy.exe'),
       join(localApp, 'Programs', 'agy', 'agy.exe'),
       join(localApp, 'Antigravity', 'bin', 'agy.exe'),
@@ -1488,6 +1499,62 @@ export function resolveAgyBinary() {
     }
   }
   return process.platform === 'win32' ? 'agy.exe' : 'agy';
+}
+
+export function getOfficialAgyCommands(platform = process.platform) {
+  if (platform === 'win32') {
+    return {
+      platform: 'win32',
+      installCmd: 'irm https://antigravity.google/cli/install.ps1 | iex',
+      loginCmd: 'agy login',
+      installAndLoginCmd: 'irm https://antigravity.google/cli/install.ps1 | iex; $env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; agy login',
+    };
+  }
+  return {
+    platform,
+    installCmd: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    loginCmd: 'agy login',
+    installAndLoginCmd: 'curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH" && agy login',
+  };
+}
+
+export function buildWindowsEncodedCommand(psScript) {
+  return Buffer.from(String(psScript || ''), 'utf16le').toString('base64');
+}
+
+const NOT_LOGGED_IN_RE = /not\s+(logged|signed)\s+in|sign\s+in|agy\s+login|unauthenticated|no\s+credentials|login\s+required/i;
+
+function isNotFoundResult(res) {
+  if (!res) return false;
+  return res.code === 'ENOENT' || /ENOENT|not found|not recognized/i.test(String(res.error || ''));
+}
+
+export function classifyAgyAuthFailure({ notFound = false, statusRes = null, usageRes = null } = {}) {
+  if (notFound || isNotFoundResult(statusRes)) {
+    return {
+      cliInstalled: false,
+      authState: 'not_installed',
+      status: 'unavailable',
+      error: '未检测到官方 agy CLI（安装并登录后可自动同步官方实时额度）',
+    };
+  }
+  const usageText = `${usageRes?.stderr || ''}\n${usageRes?.stdout || ''}\n${usageRes?.error || ''}`;
+  const statusNotLoggedIn = Boolean(statusRes && !statusRes.ok && !isNotFoundResult(statusRes));
+  if (statusNotLoggedIn || NOT_LOGGED_IN_RE.test(usageText)) {
+    return {
+      cliInstalled: true,
+      authState: 'not_logged_in',
+      status: 'needs_login',
+      error: '已检测到 agy CLI，但尚未登录（点击「登录 agy CLI」打开浏览器授权）',
+    };
+  }
+  const detail = (usageRes?.stderr || usageRes?.error || '返回格式异常').trim().slice(0, 140);
+  return {
+    cliInstalled: true,
+    authState: statusRes?.ok ? 'logged_in' : 'unknown',
+    status: 'error',
+    error: `官方额度读取失败：${detail}`,
+  };
 }
 
 function defaultQuotaDataDir() {
@@ -1643,6 +1710,10 @@ export function createOfficialQuotaMonitor({
     status: 'loading',
     source: 'agy usage --json',
     cliPath: '',
+    cliInstalled: null,
+    authState: 'unknown',
+    platform: process.platform,
+    loginFlow: { active: false, mode: '', startedAtMs: 0, message: '', authUrl: '', error: '' },
     fetchedAtMs: 0,
     refreshing: false,
     error: '',
@@ -1652,6 +1723,12 @@ export function createOfficialQuotaMonitor({
   };
   let inFlight = null;
   let timer = null;
+  let activeLoginProc = null;
+  let activeLoginTimer = null;
+
+  function emptyLoginFlow(overrides = {}) {
+    return { active: false, mode: '', startedAtMs: 0, message: '', authUrl: '', error: '', ...overrides };
+  }
 
   function recordObservations(parsed, nowMs) {
     if (typeof getLocalBucketUsage !== 'function' || !parsed?.buckets?.length) return;
@@ -1745,32 +1822,48 @@ export function createOfficialQuotaMonitor({
         const res = await execAgyAsync(bin, ['usage', '--json'], QUOTA_CLI_TIMEOUT_MS);
         const doneMs = Date.now();
         if (!res.ok) {
-          const notFound = res.code === 'ENOENT' || /ENOENT|not found|not recognized/i.test(res.error);
+          const notFound = isNotFoundResult(res);
+          const statusRes = notFound ? null : await execAgyAsync(bin, ['login', '--status'], 6000);
+          const cls = classifyAgyAuthFailure({ notFound, statusRes, usageRes: res });
+          const preserveOk = state.buckets.length > 0 && cls.authState !== 'not_logged_in' && !notFound;
           state = {
             ...state,
-            status: notFound ? 'unavailable' : (state.buckets.length ? 'ok' : 'error'),
+            cliInstalled: cls.cliInstalled,
+            authState: cls.authState,
+            status: preserveOk ? 'ok' : cls.status,
             refreshing: false,
-            error: notFound
-              ? '未检测到官方 agy CLI（安装并登录 agy 后即可自动同步官方实时额度）'
-              : `官方额度读取失败：${(res.stderr || res.error || '未知错误').trim().slice(0, 140)}`,
+            error: cls.error,
           };
           return getSnapshot();
         }
         const parsed = parseAgyUsageJson(res.stdout);
         if (!parsed) {
+          const statusRes = await execAgyAsync(bin, ['login', '--status'], 6000);
+          const cls = classifyAgyAuthFailure({ notFound: false, statusRes, usageRes: res });
+          const fallbackErr = cls.authState === 'not_logged_in'
+            ? cls.error
+            : 'agy usage --json 返回格式异常（请确认已执行 agy login）';
+          const preserveOk = state.buckets.length > 0 && cls.authState !== 'not_logged_in';
           state = {
             ...state,
-            status: state.buckets.length ? 'ok' : 'error',
+            cliInstalled: cls.cliInstalled,
+            authState: cls.authState,
+            status: preserveOk ? 'ok' : (cls.authState === 'not_logged_in' ? 'needs_login' : 'error'),
             refreshing: false,
-            error: 'agy usage --json 返回格式异常（请确认已执行 agy login）',
+            error: fallbackErr,
           };
           return getSnapshot();
         }
         recordObservations(parsed, doneMs);
+        const hadFlow = state.loginFlow.active || Boolean(state.loginFlow.mode);
         state = {
           status: 'ok',
           source: 'agy usage --json',
           cliPath: bin,
+          cliInstalled: true,
+          authState: 'logged_in',
+          platform: process.platform,
+          loginFlow: hadFlow ? emptyLoginFlow({ message: '已登录并同步官方额度' }) : emptyLoginFlow(),
           fetchedAtMs: doneMs,
           refreshing: false,
           error: '',
@@ -1796,7 +1889,277 @@ export function createOfficialQuotaMonitor({
   }
 
   function getSnapshot() {
-    return { ...state, calibration: buildCalibrationSummary() };
+    return {
+      ...state,
+      commands: getOfficialAgyCommands(),
+      loginFlow: { ...state.loginFlow },
+      calibration: buildCalibrationSummary(),
+    };
+  }
+
+  function clearLoginChild() {
+    if (activeLoginTimer) { clearTimeout(activeLoginTimer); activeLoginTimer = null; }
+    if (activeLoginProc) {
+      try { activeLoginProc.kill(); } catch {}
+      activeLoginProc = null;
+    }
+  }
+
+  async function getAuthStatus() {
+    if (state.status !== 'ok' && !state.loginFlow.active) {
+      const bin = resolveAgyBinary();
+      state.cliPath = bin;
+      const statusRes = await execAgyAsync(bin, ['login', '--status'], 5000);
+      if (statusRes.ok) {
+        state.cliInstalled = true;
+        state.authState = 'logged_in';
+        await refresh({ force: true });
+      } else if (isNotFoundResult(statusRes)) {
+        state.cliInstalled = false;
+        state.authState = 'not_installed';
+        state.status = 'unavailable';
+        state.error = '未检测到官方 agy CLI（安装并登录后可自动同步官方实时额度）';
+      } else {
+        state.cliInstalled = true;
+        state.authState = 'not_logged_in';
+        state.status = 'needs_login';
+        state.error = '已检测到 agy CLI，但尚未登录（点击「登录 agy CLI」打开浏览器授权）';
+      }
+    }
+    return {
+      ok: state.status === 'ok',
+      status: state.status,
+      cliInstalled: state.cliInstalled,
+      authState: state.authState,
+      platform: process.platform,
+      commands: getOfficialAgyCommands(),
+      loginFlow: { ...state.loginFlow },
+      error: state.error,
+    };
+  }
+
+  async function startLogin() {
+    const bin = resolveAgyBinary();
+    state.cliPath = bin;
+    const statusRes = await execAgyAsync(bin, ['login', '--status'], 5000);
+    if (statusRes.ok) {
+      state.cliInstalled = true;
+      state.authState = 'logged_in';
+      await refresh({ force: true });
+      return {
+        ok: true,
+        alreadyLoggedIn: true,
+        message: '检测到 agy CLI 已登录，已自动刷新官方实时额度',
+        quota: getSnapshot(),
+      };
+    }
+    if (isNotFoundResult(statusRes)) {
+      state.cliInstalled = false;
+      state.authState = 'not_installed';
+      state.status = 'unavailable';
+      state.error = '未检测到官方 agy CLI（安装并登录后可自动同步官方实时额度）';
+      return {
+        ok: false,
+        code: 'NOT_INSTALLED',
+        commands: getOfficialAgyCommands(),
+        error: '本机尚未安装官方 agy CLI，请先安装后再登录。',
+      };
+    }
+    state.cliInstalled = true;
+    state.authState = 'not_logged_in';
+    state.status = 'needs_login';
+
+    if (activeLoginProc) {
+      return {
+        ok: true,
+        pending: true,
+        loginFlow: { ...state.loginFlow },
+        commands: getOfficialAgyCommands(),
+      };
+    }
+
+    let outputBuf = '';
+    let earlyExitCode = null;
+    let settledEarly = false;
+    let resolveEarly;
+    const earlyPromise = new Promise((r) => { resolveEarly = r; });
+    const doneEarly = () => { if (!settledEarly) { settledEarly = true; resolveEarly(); } };
+    const earlyTimer = setTimeout(doneEarly, 900);
+    earlyTimer.unref?.();
+
+    const extractUrl = (chunkText) => {
+      const m = chunkText.match(/https:\/\/[^\s"'<>]+/);
+      if (m && m[0] && !state.loginFlow.authUrl) {
+        state.loginFlow.authUrl = m[0];
+        doneEarly();
+      }
+    };
+
+    try {
+      const child = spawn(bin, ['login'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      activeLoginProc = child;
+      state.loginFlow = emptyLoginFlow({
+        active: true,
+        mode: 'login',
+        startedAtMs: Date.now(),
+        message: '已启动官方登录，请在弹出的浏览器中完成 Google 账号授权…',
+      });
+
+      const onData = (buf) => {
+        const txt = String(buf || '');
+        if (outputBuf.length < 4096) outputBuf = (outputBuf + txt).slice(0, 4096);
+        extractUrl(txt);
+      };
+      child.stdout?.on('data', onData);
+      child.stderr?.on('data', onData);
+
+      activeLoginTimer = setTimeout(() => {
+        if (activeLoginProc === child) {
+          clearLoginChild();
+          state.loginFlow = emptyLoginFlow({
+            error: '登录等待超时，请重试或点击「在终端中登录」完成授权。',
+          });
+        }
+      }, 180 * 1000);
+      activeLoginTimer.unref?.();
+
+      child.on('error', (err) => {
+        if (activeLoginTimer) { clearTimeout(activeLoginTimer); activeLoginTimer = null; }
+        if (activeLoginProc === child) activeLoginProc = null;
+        earlyExitCode = -1;
+        state.loginFlow = emptyLoginFlow({
+          error: `启动 agy login 失败：${err?.message || String(err)}`.slice(0, 140),
+        });
+        doneEarly();
+      });
+
+      child.on('close', (code) => {
+        if (activeLoginTimer) { clearTimeout(activeLoginTimer); activeLoginTimer = null; }
+        if (activeLoginProc === child) activeLoginProc = null;
+        earlyExitCode = code;
+        if (code === 0) {
+          state.loginFlow = emptyLoginFlow({
+            mode: 'login',
+            message: '授权完成，正在同步官方实时额度…',
+          });
+          void refresh({ force: true });
+        } else {
+          const concise = outputBuf.trim().split(/\r?\n/).filter(Boolean).pop() || '';
+          state.loginFlow = emptyLoginFlow({
+            error: concise
+              ? `登录未完成：${concise.slice(0, 120)}`
+              : '登录流程已中断或需要交互终端，可点击「在终端中登录」完成授权。',
+          });
+        }
+        doneEarly();
+      });
+    } catch (err) {
+      clearLoginChild();
+      earlyExitCode = -1;
+      state.loginFlow = emptyLoginFlow({
+        error: `无法启动 agy login：${err?.message || String(err)}`.slice(0, 140),
+      });
+      doneEarly();
+    }
+
+    await earlyPromise;
+    clearTimeout(earlyTimer);
+    const earlyFailed = !activeLoginProc && earlyExitCode !== null && earlyExitCode !== 0;
+    return {
+      ok: !earlyFailed,
+      pending: Boolean(activeLoginProc),
+      earlyExitCode,
+      loginFlow: { ...state.loginFlow },
+      commands: getOfficialAgyCommands(),
+      error: earlyFailed ? state.loginFlow.error : '',
+    };
+  }
+
+  async function openTerminalHelper(rawAction) {
+    const action = rawAction === 'install' ? 'install' : (rawAction === 'login' ? 'login' : '');
+    if (!action) return { ok: false, error: '不支持的操作类型' };
+
+    const cmds = getOfficialAgyCommands();
+    let launchRes = { ok: false, error: '' };
+
+    if (process.platform === 'darwin') {
+      const cmd = action === 'install'
+        ? 'curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH" && agy login'
+        : 'export PATH="$HOME/.local/bin:$PATH"; agy login && agy usage';
+      const escaped = cmd.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      launchRes = await execAgyAsync('osascript', [
+        '-e', 'tell application "Terminal" to activate',
+        '-e', `tell application "Terminal" to do script "${escaped}"`,
+      ], 6000);
+    } else if (process.platform === 'win32') {
+      const psScript = action === 'install'
+        ? 'Write-Host "[Agy-Borad] 正在安装官方 agy CLI..." -ForegroundColor Cyan; irm https://antigravity.google/cli/install.ps1 | iex; $env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; Write-Host "[Agy-Borad] 正在启动官方 agy login..." -ForegroundColor Cyan; agy login; agy usage'
+        : '$env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; Write-Host "[Agy-Borad] 正在启动官方 agy login..." -ForegroundColor Cyan; agy login; agy usage';
+      const encoded = buildWindowsEncodedCommand(psScript);
+      launchRes = await execAgyAsync('powershell.exe', [
+        '-NoProfile',
+        '-Command',
+        `Start-Process powershell.exe -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-EncodedCommand','${encoded}'`,
+      ], 6000);
+    } else {
+      const bashCmd = action === 'install'
+        ? 'curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH" && agy login; exec bash'
+        : 'export PATH="$HOME/.local/bin:$PATH"; agy login && agy usage; exec bash';
+      const terms = [
+        ['x-terminal-emulator', ['-e', 'bash', '-lc', bashCmd]],
+        ['gnome-terminal', ['--', 'bash', '-lc', bashCmd]],
+        ['konsole', ['-e', 'bash', '-lc', bashCmd]],
+        ['xfce4-terminal', ['-x', 'bash', '-lc', bashCmd]],
+      ];
+      let foundTerm = false;
+      for (const [term, args] of terms) {
+        const probe = await execAgyAsync('which', [term], 2000);
+        if (probe.ok) {
+          foundTerm = true;
+          try {
+            const child = spawn(term, args, { detached: true, stdio: 'ignore' });
+            child.unref();
+            launchRes = { ok: true, error: '' };
+          } catch (err) {
+            launchRes = { ok: false, error: err?.message || String(err) };
+          }
+          break;
+        }
+      }
+      if (!foundTerm) {
+        return {
+          ok: false,
+          manualOnly: true,
+          commands: cmds,
+          error: '未检测到图形终端，请复制下方命令在终端中执行。',
+        };
+      }
+    }
+
+    if (!launchRes.ok) {
+      return {
+        ok: false,
+        commands: cmds,
+        error: `打开系统终端失败（${(launchRes.stderr || launchRes.error || '权限不足').trim().slice(0, 100)}），请点击「复制命令」手动执行。`,
+      };
+    }
+
+    const msg = action === 'install'
+      ? '已打开系统终端执行官方安装与登录，完成后将自动同步…'
+      : '已打开系统终端执行 agy login，完成后将自动同步…';
+    state.loginFlow = emptyLoginFlow({
+      mode: action,
+      startedAtMs: Date.now(),
+      message: msg,
+    });
+    return {
+      ok: true,
+      launched: true,
+      action,
+      platform: process.platform,
+      commands: cmds,
+      message: msg,
+    };
   }
 
   function start() {
@@ -1808,7 +2171,8 @@ export function createOfficialQuotaMonitor({
 
   function stop() {
     if (timer) { clearInterval(timer); timer = null; }
+    clearLoginChild();
   }
 
-  return { start, stop, refresh, getSnapshot };
+  return { start, stop, refresh, getSnapshot, getAuthStatus, startLogin, openTerminalHelper };
 }

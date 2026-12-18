@@ -1,6 +1,8 @@
 /**
  * Read-only local transcript parser for Antigravity local usage monitoring.
- * Reads ONLY `<appDataDir>/brain/<uuid>/.system_generated/logs/transcript.jsonl`.
+ * Reads ONLY:
+ *   - `<appDataDir>/brain/<uuid>/.system_generated/logs/transcript.jsonl`
+ *   - `<appDataDir>/annotations/<uuid>.pbtxt`
  * Zero external network calls, zero CDP, zero undocumented RPCs, zero credential access.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -11,11 +13,14 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 const MAX_SERIES_POINTS = 64;
 const HEATMAP_DAYS = 28;
-const HEATMAP_SLOTS = 6; // 6 x 4-hour blocks per day
+const HEATMAP_SLOTS = 6;
 const SLOT_LABELS = ['00-04', '04-08', '08-12', '12-16', '16-20', '20-24'];
 const SPARKLINE_BUCKETS = 24;
+const FIVE_HOURS_MS = 5 * 3600 * 1000;
+const SEVEN_DAYS_MS = 7 * 86400 * 1000;
+const MAX_VALID_LATENCY_SEC = 600; // Exclude idle human gaps (>10m)
 
-// Public API reference rates (USD per 1M tokens) used strictly for local estimation.
+// Public API reference rates (USD per 1M tokens) strictly for local estimation.
 export const MODEL_PRICING_USD_PER_M = [
   { match: /^gemini-4-hydrogen/i, family: 'gemini-4-hydrogen', input: 0.30, cacheRead: 0.03, output: 2.50 },
   { match: /^gemini-4-neon/i, family: 'gemini-4-neon', input: 1.25, cacheRead: 0.125, output: 10.00 },
@@ -63,15 +68,26 @@ export function localDateKey(ms) {
   return `${y}-${m}-${day}`;
 }
 
-function localSlotIndex(ms) {
+function localHour(ms) {
   const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return 0;
-  return Math.min(HEATMAP_SLOTS - 1, Math.floor(d.getHours() / 4));
+  return Number.isNaN(d.getTime()) ? 0 : d.getHours();
+}
+
+function localSlotIndex(ms) {
+  return Math.min(HEATMAP_SLOTS - 1, Math.floor(localHour(ms) / 4));
 }
 
 function startOfLocalDay(ms) {
   const d = new Date(ms);
   d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function startOfLocalWeekMonday(ms) {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  const dow = (d.getDay() + 6) % 7; // Monday = 0
+  d.setDate(d.getDate() - dow);
   return d.getTime();
 }
 
@@ -132,13 +148,64 @@ export function extractPreviewTitle(content, fallbackId) {
   return cleaned.length > 52 ? `${cleaned.slice(0, 51)}…` : cleaned;
 }
 
+export function classifyError(rawText, status = '') {
+  const s = String(rawText || '');
+  if (status === 'CANCELED') {
+    return { category: 'canceled', label: '手动取消', summary: '请求被取消' };
+  }
+  if (/idle timeout|deadline exceeded|timed?\s*out/i.test(s)) {
+    const m = /\(([^)]+)\)/.exec(s);
+    return {
+      category: 'timeout',
+      label: '流式超时',
+      summary: m ? `流式响应空闲超时 (${m[1]})` : '流式响应超时 (deadline exceeded)',
+    };
+  }
+  if (/RESOURCE_EXHAUSTED|\b429\b|rate.?limit|quota|capacity/i.test(s)) {
+    return { category: 'quota', label: '限流 / 429', summary: '触发模型速率或容量限流' };
+  }
+  if (/\bEOF\b|connection reset|broken pipe|TLS|network|dial tcp|socket|ECONN|ENOTFOUND|stream reading error/i.test(s)) {
+    return { category: 'network', label: '网络断连', summary: 'SSE / 网络连接异常断开 (EOF)' };
+  }
+  if (/\b5\d\d\b|internal|unavailable|overloaded/i.test(s)) {
+    return { category: 'server', label: '服务端 5xx', summary: '上游服务暂时不可用' };
+  }
+  const clean = s
+    .replace(/https?:\/\/\S+/g, '[endpoint]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return {
+    category: 'other',
+    label: '其他异常',
+    summary: clean ? (clean.length > 88 ? `${clean.slice(0, 87)}…` : clean) : '未知请求错误',
+  };
+}
+
 function toSafeInt(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 }
 
+function percentile(sortedNums, p) {
+  if (!sortedNums.length) return 0;
+  const idx = Math.min(sortedNums.length - 1, Math.max(0, Math.ceil((p / 100) * sortedNums.length) - 1));
+  return sortedNums[idx];
+}
+
 export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
   const lines = String(text || '').split('\n');
+  const rawEntries = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && typeof parsed === 'object') rawEntries.push(parsed);
+    } catch {
+      continue;
+    }
+  }
+
   let title = '';
   let userPrompts = 0;
   let turns = 0;
@@ -159,20 +226,11 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
   let pendingCheckpointFlag = false;
 
   const events = [];
-  const errorTimestamps = [];
+  const errorEvents = [];
   const contextSeries = [];
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    let entry;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (!entry || typeof entry !== 'object') continue;
-
+  for (let i = 0; i < rawEntries.length; i += 1) {
+    const entry = rawEntries[i];
     const ts = entry.created_at ? Date.parse(entry.created_at) : NaN;
     const validTs = Number.isFinite(ts) ? ts : 0;
     if (validTs > 0) {
@@ -197,7 +255,19 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
 
     if (type === 'ERROR_MESSAGE') {
       retryErrors += 1;
-      errorTimestamps.push(validTs || fileMtimeMs);
+      const errTs = validTs || fileMtimeMs;
+      const info = classifyError(entry.error || entry.content || '');
+      errorEvents.push({
+        ts: errTs,
+        date: localDateKey(errTs),
+        hour: localHour(errTs),
+        kind: 'retry',
+        category: info.category,
+        label: info.label,
+        summary: info.summary,
+        model: latestModel || '未知模型',
+        family: latestModel ? resolveModelPricing(latestModel).family : 'other',
+      });
       continue;
     }
 
@@ -216,10 +286,41 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
       const status = typeof entry.status === 'string' ? entry.status.toUpperCase() : 'DONE';
       const evTs = validTs || fileMtimeMs;
 
+      // Estimate request response duration from delta to the next non-user step
+      let durationSec = null;
+      if (validTs > 0 && i + 1 < rawEntries.length) {
+        const nextEntry = rawEntries[i + 1];
+        if (nextEntry && nextEntry.type !== 'USER_INPUT' && nextEntry.created_at) {
+          const nextTs = Date.parse(nextEntry.created_at);
+          if (Number.isFinite(nextTs) && nextTs >= validTs) {
+            const deltaSec = (nextTs - validTs) / 1000;
+            if (deltaSec <= MAX_VALID_LATENCY_SEC) {
+              durationSec = deltaSec;
+            }
+          }
+        }
+      }
+
       turns += 1;
-      if (status === 'ERROR') errorTurns += 1;
-      else if (status === 'CANCELED') canceledTurns += 1;
-      else successTurns += 1;
+      if (status === 'ERROR') {
+        errorTurns += 1;
+        const info = classifyError(entry.error || '', status);
+        errorEvents.push({
+          ts: evTs,
+          date: localDateKey(evTs),
+          hour: localHour(evTs),
+          kind: 'response_error',
+          category: info.category,
+          label: info.label,
+          summary: info.summary,
+          model,
+          family,
+        });
+      } else if (status === 'CANCELED') {
+        canceledTurns += 1;
+      } else {
+        successTurns += 1;
+      }
 
       totalInputTokens += inputTokens;
       totalCacheReadTokens += cacheReadTokens;
@@ -235,10 +336,12 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
       events.push({
         ts: evTs,
         date: localDateKey(evTs),
+        hour: localHour(evTs),
         slot: localSlotIndex(evTs),
         model,
         family,
         status,
+        durationSec,
         inputTokens,
         cacheReadTokens,
         outputTokens,
@@ -253,6 +356,7 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
         cacheReadTokens,
         outputTokens,
         estCostUsd,
+        durationSec,
         model,
         status,
         ts: evTs,
@@ -263,9 +367,7 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
   }
 
   const totalPromptTokens = totalInputTokens + totalCacheReadTokens;
-  const cacheHitRate = totalPromptTokens > 0
-    ? totalCacheReadTokens / totalPromptTokens
-    : 0;
+  const cacheHitRate = totalPromptTokens > 0 ? totalCacheReadTokens / totalPromptTokens : 0;
 
   return {
     conversationId,
@@ -293,8 +395,69 @@ export function parseTranscriptText(text, conversationId, fileMtimeMs = 0) {
     lastActivityMs: lastActivityMs || fileMtimeMs,
     contextSeries: contextSeries.slice(-MAX_SERIES_POINTS),
     events,
-    errorTimestamps,
+    errorEvents,
   };
+}
+
+function aggregateModelList(map, totalTokens, estCostUsd) {
+  return Array.from(map.values())
+    .map((m) => {
+      const pTok = m.inputTokens + m.cacheReadTokens;
+      const durs = m.durations.sort((a, b) => a - b);
+      const avgSec = durs.length ? durs.reduce((s, v) => s + v, 0) / durs.length : 0;
+      return {
+        name: m.name,
+        family: m.family,
+        turns: m.turns,
+        successTurns: m.successTurns,
+        errorTurns: m.errorTurns,
+        inputTokens: m.inputTokens,
+        cacheReadTokens: m.cacheReadTokens,
+        promptTokens: pTok,
+        outputTokens: m.outputTokens,
+        totalTokens: m.totalTokens,
+        estCostUsd: m.estCostUsd,
+        cacheHitRate: pTok > 0 ? m.cacheReadTokens / pTok : 0,
+        tokenShare: totalTokens > 0 ? m.totalTokens / totalTokens : 0,
+        costShare: estCostUsd > 0 ? m.estCostUsd / estCostUsd : 0,
+        successRate: m.turns > 0 ? (m.turns - m.errorTurns) / m.turns : 1,
+        avgDurationSec: avgSec,
+        p50DurationSec: percentile(durs, 50),
+        p95DurationSec: percentile(durs, 95),
+        maxDurationSec: durs.length ? durs[durs.length - 1] : 0,
+        latencySamples: durs.length,
+      };
+    })
+    .sort((a, b) => b.totalTokens - a.totalTokens);
+}
+
+function addEventToModelMap(map, key, family, ev) {
+  let row = map.get(key);
+  if (!row) {
+    row = {
+      name: key,
+      family,
+      turns: 0,
+      successTurns: 0,
+      errorTurns: 0,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      estCostUsd: 0,
+      durations: [],
+    };
+    map.set(key, row);
+  }
+  row.turns += 1;
+  if (ev.status === 'ERROR') row.errorTurns += 1;
+  else if (ev.status !== 'CANCELED') row.successTurns += 1;
+  row.inputTokens += ev.inputTokens;
+  row.cacheReadTokens += ev.cacheReadTokens;
+  row.outputTokens += ev.outputTokens;
+  row.totalTokens += ev.totalTokens;
+  row.estCostUsd += ev.estCostUsd;
+  if (ev.durationSec !== null && ev.durationSec >= 0) row.durations.push(ev.durationSec);
 }
 
 function buildRangeStats(parsedList, startMs, endMs) {
@@ -313,7 +476,8 @@ function buildRangeStats(parsedList, startMs, endMs) {
   const sparkRequests = new Array(SPARKLINE_BUCKETS).fill(0);
   const sparkTokens = new Array(SPARKLINE_BUCKETS).fill(0);
   const sparkCost = new Array(SPARKLINE_BUCKETS).fill(0);
-  const familyTotals = new Map();
+  const familyMap = new Map();
+  const exactModelMap = new Map();
 
   for (const conv of parsedList) {
     let convTouched = false;
@@ -338,33 +502,14 @@ function buildRangeStats(parsedList, startMs, endMs) {
       sparkTokens[idx] += ev.totalTokens;
       sparkCost[idx] += ev.estCostUsd;
 
-      let fam = familyTotals.get(ev.family);
-      if (!fam) {
-        fam = {
-          family: ev.family,
-          turns: 0,
-          successTurns: 0,
-          errorTurns: 0,
-          inputTokens: 0,
-          cacheReadTokens: 0,
-          outputTokens: 0,
-          totalTokens: 0,
-          estCostUsd: 0,
-        };
-        familyTotals.set(ev.family, fam);
-      }
-      fam.turns += 1;
-      if (ev.status === 'ERROR') fam.errorTurns += 1;
-      else if (ev.status !== 'CANCELED') fam.successTurns += 1;
-      fam.inputTokens += ev.inputTokens;
-      fam.cacheReadTokens += ev.cacheReadTokens;
-      fam.outputTokens += ev.outputTokens;
-      fam.totalTokens += ev.totalTokens;
-      fam.estCostUsd += ev.estCostUsd;
+      addEventToModelMap(familyMap, ev.family, ev.family, ev);
+      addEventToModelMap(exactModelMap, ev.model, ev.family, ev);
     }
 
-    for (const errTs of conv.errorTimestamps) {
-      if (errTs >= startMs && errTs <= endMs) retryErrors += 1;
+    for (const errEv of conv.errorEvents) {
+      if (errEv.kind === 'retry' && errEv.ts >= startMs && errEv.ts <= endMs) {
+        retryErrors += 1;
+      }
     }
 
     if (convTouched) conversations += 1;
@@ -374,20 +519,6 @@ function buildRangeStats(parsedList, startMs, endMs) {
   const totalTokens = promptTokens + outputTokens;
   const cacheHitRate = promptTokens > 0 ? cacheReadTokens / promptTokens : 0;
   const avgCostUsd = turns > 0 ? estCostUsd / turns : 0;
-
-  const models = Array.from(familyTotals.values())
-    .map((m) => {
-      const pTok = m.inputTokens + m.cacheReadTokens;
-      return {
-        ...m,
-        promptTokens: pTok,
-        cacheHitRate: pTok > 0 ? m.cacheReadTokens / pTok : 0,
-        tokenShare: totalTokens > 0 ? m.totalTokens / totalTokens : 0,
-        costShare: estCostUsd > 0 ? m.estCostUsd / estCostUsd : 0,
-        successRate: m.turns > 0 ? (m.turns - m.errorTurns) / m.turns : 1,
-      };
-    })
-    .sort((a, b) => b.totalTokens - a.totalTokens);
 
   return {
     turns,
@@ -409,7 +540,273 @@ function buildRangeStats(parsedList, startMs, endMs) {
       tokens: sparkTokens,
       cost: sparkCost,
     },
-    models,
+    models: aggregateModelList(familyMap, totalTokens, estCostUsd),
+    exactModels: aggregateModelList(exactModelMap, totalTokens, estCostUsd),
+  };
+}
+
+function computeHistoricalWindowPeak(allEventsSorted, windowMs) {
+  let left = 0;
+  let curTokens = 0;
+  let curCost = 0;
+  let peakTokens = 0;
+  let peakCost = 0;
+  for (let right = 0; right < allEventsSorted.length; right += 1) {
+    curTokens += allEventsSorted[right].totalTokens;
+    curCost += allEventsSorted[right].estCostUsd;
+    while (allEventsSorted[right].ts - allEventsSorted[left].ts > windowMs) {
+      curTokens -= allEventsSorted[left].totalTokens;
+      curCost -= allEventsSorted[left].estCostUsd;
+      left += 1;
+    }
+    if (curTokens > peakTokens) peakTokens = curTokens;
+    if (curCost > peakCost) peakCost = curCost;
+  }
+  return { peakTokens, peakCost };
+}
+
+function buildQuotaWindows(parsedList, currentNow) {
+  const allEvents = [];
+  for (const conv of parsedList) {
+    for (const ev of conv.events) {
+      if (ev.ts > 0) allEvents.push(ev);
+    }
+  }
+  allEvents.sort((a, b) => a.ts - b.ts);
+
+  const peak5h = computeHistoricalWindowPeak(allEvents, FIVE_HOURS_MS);
+  const peak7d = computeHistoricalWindowPeak(allEvents, SEVEN_DAYS_MS);
+
+  const win5hStart = currentNow - FIVE_HOURS_MS;
+  const win7dStart = currentNow - SEVEN_DAYS_MS;
+  const calWeekStart = startOfLocalWeekMonday(currentNow);
+
+  const stats5h = buildRangeStats(parsedList, win5hStart, currentNow);
+  const stats7d = buildRangeStats(parsedList, win7dStart, currentNow);
+  const statsCalWeek = buildRangeStats(parsedList, calWeekStart, currentNow);
+
+  // 5h window: 20 x 15-minute slices + oldest active event expiry countdown
+  const SLICE_COUNT = 20;
+  const SLICE_MS = FIVE_HOURS_MS / SLICE_COUNT;
+  const slices5h = [];
+  for (let i = 0; i < SLICE_COUNT; i += 1) {
+    const sliceStart = win5hStart + i * SLICE_MS;
+    const d = new Date(sliceStart);
+    const lbl = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    slices5h.push({ startMs: sliceStart, label: lbl, tokens: 0, turns: 0, estCostUsd: 0 });
+  }
+  let oldest5hTs = 0;
+  for (const ev of allEvents) {
+    if (ev.ts < win5hStart || ev.ts > currentNow) continue;
+    if (!oldest5hTs) oldest5hTs = ev.ts;
+    const idx = Math.min(SLICE_COUNT - 1, Math.max(0, Math.floor((ev.ts - win5hStart) / SLICE_MS)));
+    slices5h[idx].tokens += ev.totalTokens;
+    slices5h[idx].turns += 1;
+    slices5h[idx].estCostUsd += ev.estCostUsd;
+  }
+
+  let oldest7dTs = 0;
+  for (const ev of allEvents) {
+    if (ev.ts >= win7dStart && ev.ts <= currentNow) {
+      oldest7dTs = ev.ts;
+      break;
+    }
+  }
+
+  // Last 7 days daily breakdown for the weekly quota card
+  const todayStart = startOfLocalDay(currentNow);
+  const daily7d = [];
+  const d7Map = new Map();
+  for (let i = 6; i >= 0; i -= 1) {
+    const key = localDateKey(todayStart - i * 86400 * 1000);
+    const item = { date: key, short: key.slice(5).replace('-', '/'), tokens: 0, turns: 0, estCostUsd: 0 };
+    d7Map.set(key, item);
+    daily7d.push(item);
+  }
+  for (const ev of allEvents) {
+    const row = d7Map.get(ev.date);
+    if (row) {
+      row.tokens += ev.totalTokens;
+      row.turns += 1;
+      row.estCostUsd += ev.estCostUsd;
+    }
+  }
+
+  // Natural pace projection for 5h (from active elapsed span inside 5h) and 7d (from elapsed days in calendar week)
+  const elapsed5hHours = oldest5hTs ? Math.max(0.25, (currentNow - oldest5hTs) / 3600000) : 0;
+  const pace5hTokens = elapsed5hHours > 0 ? (stats5h.totalTokens / elapsed5hHours) * 5 : 0;
+  const pace5hCost = elapsed5hHours > 0 ? (stats5h.estCostUsd / elapsed5hHours) * 5 : 0;
+
+  const elapsedWeekDays = Math.max(0.5, (currentNow - calWeekStart) / 86400000);
+  const paceWeekTokens = (statsCalWeek.totalTokens / elapsedWeekDays) * 7;
+  const paceWeekCost = (statsCalWeek.estCostUsd / elapsedWeekDays) * 7;
+
+  return {
+    window5h: {
+      ...stats5h,
+      oldestEventMs: oldest5hTs,
+      nextRollOffMs: oldest5hTs ? oldest5hTs + FIVE_HOURS_MS : 0,
+      historicalPeakTokens: peak5h.peakTokens,
+      historicalPeakCostUsd: peak5h.peakCost,
+      projectedTokens: Math.max(stats5h.totalTokens, Math.round(pace5hTokens)),
+      projectedCostUsd: Math.max(stats5h.estCostUsd, pace5hCost),
+      slices: slices5h,
+    },
+    window7d: {
+      ...stats7d,
+      oldestEventMs: oldest7dTs,
+      nextRollOffMs: oldest7dTs ? oldest7dTs + SEVEN_DAYS_MS : 0,
+      historicalPeakTokens: peak7d.peakTokens,
+      historicalPeakCostUsd: peak7d.peakCost,
+      daily: daily7d,
+    },
+    calendarWeek: {
+      ...statsCalWeek,
+      weekStartMs: calWeekStart,
+      projectedTokens: Math.max(statsCalWeek.totalTokens, Math.round(paceWeekTokens)),
+      projectedCostUsd: Math.max(statsCalWeek.estCostUsd, paceWeekCost),
+    },
+  };
+}
+
+function buildTimingAndErrors(parsedList, currentNow, daily14Dates) {
+  const hourly = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    label: `${String(hour).padStart(2, '0')}:00`,
+    requests: 0,
+    errors: 0,
+    retries: 0,
+    tokens: 0,
+    durations: [],
+  }));
+
+  const dailyErrors = daily14Dates.map((d) => ({
+    date: d.date,
+    short: d.short,
+    responseErrors: 0,
+    retries: 0,
+    total: 0,
+  }));
+  const dailyErrIdx = new Map(dailyErrors.map((d, i) => [d.date, i]));
+
+  const allDurations = [];
+  const exactModelMap = new Map();
+  const categoryMap = new Map();
+  const recentErrors = [];
+  let totalRequests = 0;
+  let totalResponseErrors = 0;
+  let totalRetries = 0;
+  let totalCanceled = 0;
+
+  for (const conv of parsedList) {
+    for (const ev of conv.events) {
+      totalRequests += 1;
+      if (ev.status === 'ERROR') totalResponseErrors += 1;
+      if (ev.status === 'CANCELED') totalCanceled += 1;
+
+      const h = hourly[ev.hour];
+      if (h) {
+        h.requests += 1;
+        h.tokens += ev.totalTokens;
+        if (ev.status === 'ERROR') h.errors += 1;
+        if (ev.durationSec !== null && ev.durationSec >= 0) {
+          h.durations.push(ev.durationSec);
+          allDurations.push(ev.durationSec);
+        }
+      }
+
+      addEventToModelMap(exactModelMap, ev.model, ev.family, ev);
+    }
+
+    for (const errEv of conv.errorEvents) {
+      if (errEv.kind === 'retry') totalRetries += 1;
+      const h = hourly[errEv.hour];
+      if (h && errEv.kind === 'retry') h.retries += 1;
+
+      const dIdx = dailyErrIdx.get(errEv.date);
+      if (dIdx !== undefined) {
+        const de = dailyErrors[dIdx];
+        if (errEv.kind === 'retry') de.retries += 1;
+        else de.responseErrors += 1;
+        de.total += 1;
+      }
+
+      let cat = categoryMap.get(errEv.category);
+      if (!cat) {
+        cat = { category: errEv.category, label: errEv.label, count: 0 };
+        categoryMap.set(errEv.category, cat);
+      }
+      cat.count += 1;
+
+      recentErrors.push({
+        ts: errEv.ts,
+        date: errEv.date,
+        kind: errEv.kind,
+        category: errEv.category,
+        label: errEv.label,
+        summary: errEv.summary,
+        model: errEv.model,
+        family: errEv.family,
+        conversationId: conv.conversationId,
+        conversationTitle: conv.title,
+      });
+    }
+  }
+
+  allDurations.sort((a, b) => a - b);
+  const avgSec = allDurations.length
+    ? allDurations.reduce((s, v) => s + v, 0) / allDurations.length
+    : 0;
+
+  const hourlyOut = hourly.map((h) => {
+    const durs = h.durations.sort((a, b) => a - b);
+    return {
+      hour: h.hour,
+      label: h.label,
+      requests: h.requests,
+      errors: h.errors,
+      retries: h.retries,
+      totalErrors: h.errors + h.retries,
+      tokens: h.tokens,
+      avgDurationSec: durs.length ? durs.reduce((s, v) => s + v, 0) / durs.length : 0,
+    };
+  });
+
+  const peakReqHour = [...hourlyOut].sort((a, b) => b.requests - a.requests)[0] || null;
+  const peakErrHour = [...hourlyOut].sort((a, b) => b.totalErrors - a.totalErrors)[0] || null;
+
+  recentErrors.sort((a, b) => b.ts - a.ts);
+  const totalErrorEvents = recentErrors.length;
+  const categories = Array.from(categoryMap.values())
+    .map((c) => ({ ...c, share: totalErrorEvents > 0 ? c.count / totalErrorEvents : 0 }))
+    .sort((a, b) => b.count - a.count);
+
+  const modelLatencies = aggregateModelList(exactModelMap, 1, 1)
+    .filter((m) => m.turns > 0)
+    .sort((a, b) => b.turns - a.turns);
+
+  return {
+    totalRequests,
+    totalResponseErrors,
+    totalRetries,
+    totalCanceled,
+    totalErrorEvents,
+    successRate: totalRequests > 0 ? (totalRequests - totalResponseErrors) / totalRequests : 1,
+    latency: {
+      samples: allDurations.length,
+      avgSec,
+      p50Sec: percentile(allDurations, 50),
+      p95Sec: percentile(allDurations, 95),
+      maxSec: allDurations.length ? allDurations[allDurations.length - 1] : 0,
+    },
+    peakRequestHour: peakReqHour && peakReqHour.requests > 0 ? peakReqHour : null,
+    peakErrorHour: peakErrHour && peakErrHour.totalErrors > 0 ? peakErrHour : null,
+    hourly: hourlyOut,
+    dailyErrors,
+    categories,
+    modelLatencies,
+    recentErrors: recentErrors.slice(0, 60),
+    generatedAt: currentNow,
   };
 }
 
@@ -424,7 +821,6 @@ function buildHeatmapAndTimeline(parsedList, currentNow) {
     days.push({ date: key, short: key.slice(5).replace('-', '/') });
   }
 
-  // 28 days x 6 four-hour slots
   const cells = [];
   for (let r = 0; r < HEATMAP_SLOTS; r += 1) {
     const row = [];
@@ -442,7 +838,6 @@ function buildHeatmapAndTimeline(parsedList, currentNow) {
     cells.push(row);
   }
 
-  // Daily stacked bar chart (last 14 days from the 28-day list)
   const daily14 = days.slice(-14).map((d) => ({
     date: d.date,
     short: d.short,
@@ -455,7 +850,6 @@ function buildHeatmapAndTimeline(parsedList, currentNow) {
   }));
   const daily14Index = new Map(daily14.map((d, i) => [d.date, i]));
 
-  // Model health timeline across the same 28 day columns
   const familyTimelineMap = new Map();
   let timelineTotalTurns = 0;
   let timelineErrorTurns = 0;
@@ -649,7 +1043,7 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () 
 
     parsedList.sort((a, b) => b.lastActivityMs - a.lastActivityMs);
 
-    let earliestMs = currentNow - 7 * 86400 * 1000;
+    let earliestMs = currentNow - SEVEN_DAYS_MS;
     for (const conv of parsedList) {
       if (conv.firstActivityMs > 0 && conv.firstActivityMs < earliestMs) {
         earliestMs = conv.firstActivityMs;
@@ -657,7 +1051,7 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () 
     }
 
     const summary = {
-      '5h': buildRangeStats(parsedList, currentNow - 5 * 3600 * 1000, currentNow),
+      '5h': buildRangeStats(parsedList, currentNow - FIVE_HOURS_MS, currentNow),
       today: buildRangeStats(parsedList, todayStart, currentNow),
       last7d: buildRangeStats(parsedList, todayStart - 6 * 86400 * 1000, currentNow),
       last30d: buildRangeStats(parsedList, todayStart - 29 * 86400 * 1000, currentNow),
@@ -665,6 +1059,8 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () 
     };
 
     const { heatmap, modelTimeline, daily14 } = buildHeatmapAndTimeline(parsedList, currentNow);
+    const quotaWindows = buildQuotaWindows(parsedList, currentNow);
+    const timingAndErrors = buildTimingAndErrors(parsedList, currentNow, daily14);
 
     const allTotalTokens = Math.max(1, summary.allTime.totalTokens);
     const allTotalCost = Math.max(1e-9, summary.allTime.estCostUsd);
@@ -739,6 +1135,8 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), now = () 
       heatmap,
       modelTimeline,
       daily14,
+      quotaWindows,
+      timingAndErrors,
       conversations,
       totalTrackedConversations: parsedList.length,
     };

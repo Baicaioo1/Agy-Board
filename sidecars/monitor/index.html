@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-glass-theme="dark">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,255 +10,449 @@
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <div class="ambient-bg" aria-hidden="true">
-    <span class="orb orb-1"></span>
-    <span class="orb orb-2"></span>
-    <span class="orb orb-3"></span>
-  </div>
-
-  <div id="glass-tooltip" class="glass-tooltip hidden" role="tooltip"></div>
+  <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
 
   <div class="shell">
-    <header class="topbar glass-bar">
-      <div class="title-group">
-        <h1>本地用量看板</h1>
-        <span class="pill pill-safe" title="仅通过官方 Sidecar 只读本地会话日志，不修改运行时、不调用未公开接口、不访问账号凭据">只读本地 · 零风控</span>
+    <!-- Top Obsidian Header + 4-Tab Bar -->
+    <header class="topbar surface">
+      <div class="topbar-row">
+        <div class="brand">
+          <h1>本地用量看板</h1>
+          <span class="tag tag-subtle">只读本地</span>
+        </div>
+
+        <div class="toolbar-actions">
+          <button type="button" id="btn-currency" class="btn btn-subtle" title="切换价格货币 USD / CNY">USD</button>
+          <button type="button" id="btn-theme" class="btn btn-icon" title="切换暗色 / 浅色主题" aria-label="切换暗色或浅色主题">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+            </svg>
+          </button>
+          <button type="button" id="btn-update" class="btn btn-subtle" title="从 GitHub 私有仓库一键热更新">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span id="btn-update-label">热更新</span>
+          </button>
+          <button type="button" id="btn-auto" class="btn btn-subtle active" title="每 5 秒实时刷新">实时</button>
+          <button type="button" id="btn-refresh" class="btn btn-accent" title="立即刷新">刷新</button>
+        </div>
       </div>
 
-      <div class="topbar-controls">
-        <div class="segmented" role="tablist" aria-label="统计周期">
+      <div class="nav-row">
+        <nav class="nav-tabs" role="tablist" aria-label="主导航分栏">
+          <button type="button" class="nav-tab active" data-tab="overview" role="tab" aria-selected="true">概览</button>
+          <button type="button" class="nav-tab" data-tab="quota" role="tab" aria-selected="false">额度统计</button>
+          <button type="button" class="nav-tab" data-tab="sessions" role="tab" aria-selected="false">会话排行</button>
+          <button type="button" class="nav-tab" data-tab="timing" role="tab" aria-selected="false">耗时与错误</button>
+        </nav>
+
+        <div id="overview-range-bar" class="segmented" role="tablist" aria-label="概览统计周期">
           <button type="button" class="seg-btn" data-range="5h" role="tab" aria-selected="false">5h</button>
           <button type="button" class="seg-btn" data-range="today" role="tab" aria-selected="false">今日</button>
           <button type="button" class="seg-btn" data-range="last7d" role="tab" aria-selected="false">7天</button>
           <button type="button" class="seg-btn" data-range="last30d" role="tab" aria-selected="false">30天</button>
           <button type="button" class="seg-btn active" data-range="allTime" role="tab" aria-selected="true">累计</button>
         </div>
-
-        <div class="actions">
-          <button type="button" id="btn-theme" class="btn btn-icon" title="切换深色 / 浅色毛玻璃" aria-label="切换深色或浅色毛玻璃">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-            </svg>
-          </button>
-          <button type="button" id="btn-update" class="btn btn-ghost" title="从 GitHub 仓库检查并一键热更新">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
-            <span id="btn-update-label">热更新</span>
-          </button>
-          <button type="button" id="btn-auto" class="btn btn-ghost active" title="每 5 秒自动刷新">实时</button>
-          <button type="button" id="btn-refresh" class="btn btn-primary" title="立即刷新">刷新</button>
-        </div>
       </div>
     </header>
 
-    <div id="update-banner" class="update-banner hidden" role="status" aria-live="polite">
+    <div id="update-banner" class="notice-bar hidden" role="status" aria-live="polite">
       <span id="update-banner-text"></span>
-      <button type="button" id="btn-update-close" class="btn btn-xs" aria-label="关闭提示">关闭</button>
+      <button type="button" id="btn-update-close" class="btn btn-xs">关闭</button>
     </div>
 
-    <div id="error-banner" class="error-banner hidden" role="alert"></div>
+    <div id="error-banner" class="notice-bar err hidden" role="alert"></div>
 
-    <!-- Row 1: 3 KPI Frosted Glass Cards with Mini Sparklines -->
-    <section class="kpi-grid" aria-label="核心用量总览">
-      <article class="glass-card kpi-card">
-        <div class="kpi-head">
-          <span class="kpi-title">请求次数</span>
-          <span class="kpi-icon kpi-icon-blue" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M8 7h12m0 0-4-4m4 4-4 4"/><path d="M16 17H4m0 0 4 4m-4-4 4-4"/>
-            </svg>
-          </span>
-        </div>
-        <div id="kpi-requests" class="kpi-value">-</div>
-        <div class="kpi-meta">
-          <span class="dot-stat"><i class="dot dot-green"></i><span id="kpi-success">0 成功</span></span>
-          <span class="dot-stat"><i class="dot dot-red"></i><span id="kpi-errors">0 错误</span></span>
-        </div>
-        <div id="kpi-retries" class="kpi-sub">0 重试 / 异常提示</div>
-        <div id="spark-requests" class="kpi-spark"></div>
-      </article>
-
-      <article class="glass-card kpi-card">
-        <div class="kpi-head">
-          <span class="kpi-title">累计 Token</span>
-          <span class="kpi-icon kpi-icon-indigo" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>
-            </svg>
-          </span>
-        </div>
-        <div id="kpi-tokens" class="kpi-value">-</div>
-        <div id="kpi-io-line" class="kpi-meta-plain">0 输入 / 0 输出</div>
-        <div class="kpi-sub">缓存命中 <strong id="kpi-cache-pct" class="text-emerald">0%</strong> <span id="kpi-cache-raw">(0)</span></div>
-        <div id="spark-tokens" class="kpi-spark"></div>
-      </article>
-
-      <article class="glass-card kpi-card">
-        <div class="kpi-head">
-          <span class="kpi-title">预估等价费用</span>
-          <span class="kpi-icon kpi-icon-cyan" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/>
-            </svg>
-          </span>
-        </div>
-        <div id="kpi-cost" class="kpi-value">-</div>
-        <div id="kpi-avg-cost" class="kpi-meta-plain">单次均价 $0.00</div>
-        <div id="kpi-cost-sub" class="kpi-sub">按本地公开参考费率估算 · 0 会话</div>
-        <div id="spark-cost" class="kpi-spark"></div>
-      </article>
-    </section>
-
-    <!-- Row 2: 28-Day x 4h Slot Usage Heatmap -->
-    <section class="glass-card" aria-label="用量热力图">
-      <div class="card-head">
-        <div class="head-left">
-          <h2>用量热力图</h2>
-          <div class="heat-legend" aria-hidden="true">
-            <span>少</span>
-            <i class="hl-0"></i><i class="hl-1"></i><i class="hl-2"></i><i class="hl-3"></i><i class="hl-4"></i>
-            <span>多</span>
+    <!-- ==================== TAB 1: 概览 (Homepage) ==================== -->
+    <main id="panel-overview" class="tab-panel" role="tabpanel">
+      <section class="kpi-grid" aria-label="核心概览指标">
+        <article class="surface kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">请求次数</span>
+            <span class="kpi-ico" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7h12m0 0-4-4m4 4-4 4"/><path d="M16 17H4m0 0 4 4m-4-4 4-4"/></svg>
+            </span>
           </div>
-        </div>
-        <div class="segmented" role="tablist" aria-label="热力图指标">
-          <button type="button" class="seg-btn active" data-heat="tokens" role="tab" aria-selected="true">Token</button>
-          <button type="button" class="seg-btn" data-heat="requests" role="tab" aria-selected="false">请求</button>
-          <button type="button" class="seg-btn" data-heat="cost" role="tab" aria-selected="false">费用</button>
-        </div>
-      </div>
-      <div id="heatmap-box" class="viz-box"></div>
-    </section>
+          <div id="kpi-requests" class="kpi-num tabular">-</div>
+          <div class="kpi-meta tabular">
+            <span class="dot-item"><i class="dot dot-ok"></i><span id="kpi-success">0 成功</span></span>
+            <span class="dot-item"><i class="dot dot-err"></i><span id="kpi-errors">0 错误</span></span>
+          </div>
+          <div id="kpi-retries" class="kpi-foot tabular">0 重试异常</div>
+          <div id="spark-requests" class="spark-wrap"></div>
+        </article>
 
-    <!-- Row 3: Model Health Timeline -->
-    <section class="glass-card" aria-label="模型健康时间线">
-      <div class="card-head">
-        <h2>模型健康时间线</h2>
-        <span id="timeline-overall" class="subtext tabular">-</span>
-      </div>
-      <div id="timeline-box" class="timeline-stack"></div>
-    </section>
+        <article class="surface kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">累计 Token</span>
+            <span class="kpi-ico" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
+            </span>
+          </div>
+          <div id="kpi-tokens" class="kpi-num tabular">-</div>
+          <div id="kpi-io" class="kpi-meta tabular">0 输入 / 0 输出</div>
+          <div class="kpi-foot tabular">缓存命中 <strong id="kpi-cache-pct" class="tone-ok">0%</strong> <span id="kpi-cache-raw">(0)</span></div>
+          <div id="spark-tokens" class="spark-wrap"></div>
+        </article>
 
-    <!-- Row 4: Dual Donut Charts (Token Distribution & Estimated Cost Distribution) -->
-    <section class="donut-grid" aria-label="模型分布环形图">
-      <article class="glass-card">
+        <article class="surface kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">预估等价费用</span>
+            <span class="kpi-ico" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>
+            </span>
+          </div>
+          <div id="kpi-cost" class="kpi-num tabular">-</div>
+          <div id="kpi-avg-cost" class="kpi-meta tabular">单次均价 $0.00</div>
+          <div id="kpi-cost-sub" class="kpi-foot tabular">按公开参考费率估算 · 0 会话</div>
+          <div id="spark-cost" class="spark-wrap"></div>
+        </article>
+      </section>
+
+      <!-- Per-Model Usage Breakdown Table (New on Overview!) -->
+      <section class="surface card" aria-label="各模型使用明细">
         <div class="card-head">
-          <h2>Token 分布</h2>
-          <span id="donut-token-range" class="subtext">累计</span>
+          <div class="head-left">
+            <h2>各模型使用数据</h2>
+            <span id="ov-model-count" class="muted">0 个模型</span>
+          </div>
+          <div class="segmented" role="tablist" aria-label="模型聚合粒度">
+            <button type="button" class="seg-btn active" data-model-view="exact" role="tab" aria-selected="true">具体模型</button>
+            <button type="button" class="seg-btn" data-model-view="family" role="tab" aria-selected="false">模型族</button>
+          </div>
         </div>
-        <div id="donut-tokens" class="donut-layout"></div>
-      </article>
+        <div id="ov-models-table" class="model-table"></div>
+      </section>
 
-      <article class="glass-card">
+      <!-- Dual Dark Transparent Donut Charts -->
+      <section class="two-col" aria-label="分布环形图">
+        <article class="surface card">
+          <div class="card-head">
+            <h2>Token 分布</h2>
+            <span id="donut-token-range" class="muted">累计</span>
+          </div>
+          <div id="donut-tokens" class="donut-layout"></div>
+        </article>
+
+        <article class="surface card">
+          <div class="card-head">
+            <h2>预估费用分布</h2>
+            <span id="donut-cost-range" class="muted">累计</span>
+          </div>
+          <div id="donut-cost" class="donut-layout"></div>
+        </article>
+      </section>
+
+      <!-- 28-Day Dark Transparent Heatmap -->
+      <section class="surface card" aria-label="28天用量热力图">
         <div class="card-head">
-          <h2>预估费用分布</h2>
-          <span id="donut-cost-range" class="subtext">累计</span>
-        </div>
-        <div id="donut-cost" class="donut-layout"></div>
-      </article>
-    </section>
-
-    <!-- Row 5: Stacked Daily Bar Chart -->
-    <section class="glass-card" aria-label="每日用量堆叠柱状图">
-      <div class="card-head">
-        <div class="head-left">
-          <h2>每日用量柱状图</h2>
-          <div class="bar-legend">
-            <span class="dot-stat"><i class="dot dot-blue"></i>新输入</span>
-            <span class="dot-stat"><i class="dot dot-teal"></i>缓存读取</span>
-            <span class="dot-stat"><i class="dot dot-amber"></i>输出</span>
+          <div class="head-left">
+            <h2>用量热力图</h2>
+            <div class="heat-legend" aria-hidden="true">
+              <span>低</span><i class="hl-0"></i><i class="hl-1"></i><i class="hl-2"></i><i class="hl-3"></i><i class="hl-4"></i><span>高</span>
+            </div>
+          </div>
+          <div class="segmented" role="tablist" aria-label="热力图维度">
+            <button type="button" class="seg-btn active" data-heat="tokens" role="tab" aria-selected="true">Token</button>
+            <button type="button" class="seg-btn" data-heat="requests" role="tab" aria-selected="false">请求</button>
+            <button type="button" class="seg-btn" data-heat="cost" role="tab" aria-selected="false">费用</button>
           </div>
         </div>
-        <div class="segmented" role="tablist" aria-label="柱状图天数">
-          <button type="button" class="seg-btn" data-bars="7" role="tab" aria-selected="false">近 7 天</button>
-          <button type="button" class="seg-btn active" data-bars="14" role="tab" aria-selected="true">近 14 天</button>
-        </div>
-      </div>
-      <div id="daily-bar-box" class="viz-box"></div>
-    </section>
+        <div id="heatmap-box" class="chart-stage"></div>
+      </section>
 
-    <!-- Row 6: Selectable Session Context Inspector -->
-    <section class="glass-card" aria-label="选中会话上下文">
-      <div class="card-head conv-head">
-        <div class="conv-title-block">
-          <div class="title-line">
-            <h2 id="conv-heading">选中会话上下文</h2>
-            <span id="conv-health-badge" class="pill pill-ok">上下文健康</span>
+      <!-- Daily Dark Stacked Bar Chart -->
+      <section class="surface card" aria-label="每日用量柱状图">
+        <div class="card-head">
+          <div class="head-left">
+            <h2>每日用量柱状图</h2>
+            <div class="legend-inline">
+              <span class="dot-item"><i class="dot dot-blue"></i>新输入</span>
+              <span class="dot-item"><i class="dot dot-jade"></i>缓存读取</span>
+              <span class="dot-item"><i class="dot dot-gold"></i>输出</span>
+            </div>
           </div>
-          <div id="conv-title-text" class="conv-title-text">正在加载会话标题…</div>
-          <div id="conv-subtitle" class="subtext">-</div>
-        </div>
-        <div class="conv-picker-bar">
-          <select id="conv-selector" class="glass-select" aria-label="选择要查看的会话"></select>
-          <button type="button" id="btn-host-conv" class="btn btn-ghost hidden" title="切回当前 Antigravity 窗口会话">当前窗口</button>
-          <button type="button" id="btn-open-conv" class="btn btn-ghost hidden" title="在 Antigravity 主界面打开该会话">打开</button>
-        </div>
-      </div>
-
-      <div class="conv-stats-strip">
-        <div class="stat-cell">
-          <span class="stat-label">当前上下文</span>
-          <span id="c-ctx" class="stat-num">-</span>
-          <span id="c-peak" class="stat-sub">峰值 -</span>
-        </div>
-        <div class="stat-cell">
-          <span class="stat-label">本会话消耗</span>
-          <span id="c-total" class="stat-num">-</span>
-          <span id="c-share" class="stat-sub">占总记录 0%</span>
-        </div>
-        <div class="stat-cell">
-          <span class="stat-label">缓存命中率</span>
-          <span id="c-cache-rate" class="stat-num text-emerald">-</span>
-          <span id="c-cache-tok" class="stat-sub">缓存 -</span>
-        </div>
-        <div class="stat-cell">
-          <span class="stat-label">预估费用 / 压缩</span>
-          <span id="c-cost" class="stat-num">-</span>
-          <span id="c-cp" class="stat-sub">0 压缩 · 0 轮</span>
-        </div>
-      </div>
-
-      <div class="progress-wrap">
-        <div class="progress-head">
-          <span>Prompt 缓存复用比例</span>
-          <span id="cache-bar-label" class="tabular">0%</span>
-        </div>
-        <div class="progress-track">
-          <div id="cache-bar-fill" class="progress-fill"></div>
-        </div>
-      </div>
-
-      <div class="chart-subhead">
-        <span>上下文窗口变化曲线（每轮 Prompt 大小）</span>
-        <span class="subtext"><i class="dot dot-amber"></i> 橙点 = 触发 CHECKPOINT 压缩</span>
-      </div>
-      <div id="ctx-chart" class="viz-box"></div>
-    </section>
-
-    <!-- Row 7: Conversation Token Consumption Leaderboard -->
-    <section class="glass-card" aria-label="会话 Token 消耗排行">
-      <div class="card-head rank-head">
-        <div class="head-left">
-          <h2>会话 Token 消耗排行</h2>
-          <span id="rank-count" class="subtext">0 个会话</span>
-        </div>
-        <div class="rank-controls">
-          <input type="search" id="rank-search" class="glass-input" placeholder="筛选会话…" aria-label="筛选会话标题">
-          <button type="button" id="btn-subagents" class="btn btn-ghost" title="是否在排行和下拉列表中显示后台子代理会话">含子代理</button>
-          <div class="segmented" role="tablist" aria-label="排行榜排序方式">
-            <button type="button" class="seg-btn active" data-sort="totalTokens" role="tab" aria-selected="true">总 Token</button>
-            <button type="button" class="seg-btn" data-sort="currentContextTokens" role="tab" aria-selected="false">上下文</button>
-            <button type="button" class="seg-btn" data-sort="totalOutputTokens" role="tab" aria-selected="false">输出</button>
-            <button type="button" class="seg-btn" data-sort="lastActivityMs" role="tab" aria-selected="false">最近</button>
+          <div class="segmented" role="tablist" aria-label="柱状图天数">
+            <button type="button" class="seg-btn" data-bars="7" role="tab" aria-selected="false">近 7 天</button>
+            <button type="button" class="seg-btn active" data-bars="14" role="tab" aria-selected="true">近 14 天</button>
           </div>
         </div>
+        <div id="daily-bar-box" class="chart-stage"></div>
+      </section>
+    </main>
+
+    <!-- ==================== TAB 2: 额度统计 (5h & Weekly Real-Time) ==================== -->
+    <main id="panel-quota" class="tab-panel hidden" role="tabpanel">
+      <div class="inline-note">
+        <span>本地日志每 5 秒实时统计 5 小时与周消耗；填入客户端 <strong>Model Selector → View Usage</strong> 显示的官方剩余 %，可实时反推该周期总 Token 与等价价格。</span>
       </div>
-      <div id="rank-list" class="rank-list"></div>
-    </section>
+
+      <section class="two-col" aria-label="5小时与每周额度统计">
+        <!-- 5-Hour Live Window -->
+        <article class="surface card">
+          <div class="card-head">
+            <div class="head-left">
+              <h2>5 小时额度窗口</h2>
+              <span id="q5-countdown" class="tag tag-subtle tabular">暂无活跃消耗</span>
+            </div>
+            <label class="cal-input-wrap" title="选填：输入官方 View Usage 当前 5h 剩余百分比（如 80），用于反推满额 Token 与价格">
+              <span>官方剩余</span>
+              <input type="number" id="cal-5h-rem" class="cal-input tabular" min="0" max="99" step="1" placeholder="--">
+              <span>%</span>
+            </label>
+          </div>
+
+          <div class="quota-hero">
+            <div id="q5-ring" class="quota-ring-wrap"></div>
+            <div class="quota-facts">
+              <div class="fact-row">
+                <span class="muted">已用 Token</span>
+                <strong id="q5-used-tok" class="tabular">-</strong>
+              </div>
+              <div class="fact-row">
+                <span class="muted">已用预估价</span>
+                <strong id="q5-used-cost" class="tabular">-</strong>
+              </div>
+              <div class="fact-row">
+                <span id="q5-est-label" class="muted">推算 5h 总 Token</span>
+                <strong id="q5-est-tok" class="tabular tone-accent">-</strong>
+              </div>
+              <div class="fact-row">
+                <span class="muted">推算 5h 总价</span>
+                <strong id="q5-est-cost" class="tabular tone-gold">-</strong>
+              </div>
+              <div id="q5-basis" class="muted fact-note tabular">-</div>
+            </div>
+          </div>
+
+          <div class="mini-split tabular">
+            <span>新输入 <strong id="q5-in">-</strong></span>
+            <span>缓存 <strong id="q5-cache">-</strong></span>
+            <span>输出 <strong id="q5-out">-</strong></span>
+            <span>调用 <strong id="q5-turns">0</strong> 轮</span>
+          </div>
+
+          <div class="section-subhead">
+            <span>过去 5 小时每 15 分钟消耗</span>
+            <span id="q5-peak" class="muted tabular">历史 5h 峰值 -</span>
+          </div>
+          <div id="q5-chart" class="chart-stage"></div>
+          <div id="q5-models" class="compact-rows"></div>
+        </article>
+
+        <!-- Weekly Live Window -->
+        <article class="surface card">
+          <div class="card-head">
+            <div class="head-left">
+              <h2>每周额度窗口</h2>
+              <div class="segmented" role="tablist" aria-label="周统计口径">
+                <button type="button" class="seg-btn active" data-week-mode="rolling" role="tab" aria-selected="true">近 7 天</button>
+                <button type="button" class="seg-btn" data-week-mode="calendar" role="tab" aria-selected="false">本周</button>
+              </div>
+            </div>
+            <label class="cal-input-wrap" title="选填：输入官方 View Usage 当前周剩余百分比（如 65），用于反推每周总 Token 与价格">
+              <span>官方剩余</span>
+              <input type="number" id="cal-7d-rem" class="cal-input tabular" min="0" max="99" step="1" placeholder="--">
+              <span>%</span>
+            </label>
+          </div>
+
+          <div class="quota-hero">
+            <div id="q7-ring" class="quota-ring-wrap"></div>
+            <div class="quota-facts">
+              <div class="fact-row">
+                <span class="muted">已用 Token</span>
+                <strong id="q7-used-tok" class="tabular">-</strong>
+              </div>
+              <div class="fact-row">
+                <span class="muted">已用预估价</span>
+                <strong id="q7-used-cost" class="tabular">-</strong>
+              </div>
+              <div class="fact-row">
+                <span id="q7-est-label" class="muted">推算周总 Token</span>
+                <strong id="q7-est-tok" class="tabular tone-accent">-</strong>
+              </div>
+              <div class="fact-row">
+                <span class="muted">推算周总价</span>
+                <strong id="q7-est-cost" class="tabular tone-gold">-</strong>
+              </div>
+              <div id="q7-basis" class="muted fact-note tabular">-</div>
+            </div>
+          </div>
+
+          <div class="mini-split tabular">
+            <span>新输入 <strong id="q7-in">-</strong></span>
+            <span>缓存 <strong id="q7-cache">-</strong></span>
+            <span>输出 <strong id="q7-out">-</strong></span>
+            <span>调用 <strong id="q7-turns">0</strong> 轮</span>
+          </div>
+
+          <div class="section-subhead">
+            <span>近 7 天每日消耗趋势</span>
+            <span id="q7-peak" class="muted tabular">历史 7 天峰值 -</span>
+          </div>
+          <div id="q7-chart" class="chart-stage"></div>
+          <div id="q7-models" class="compact-rows"></div>
+        </article>
+      </section>
+    </main>
+
+    <!-- ==================== TAB 3: 会话排行 & 上下文 ==================== -->
+    <main id="panel-sessions" class="tab-panel hidden" role="tabpanel">
+      <section class="surface card" aria-label="选中会话上下文">
+        <div class="card-head conv-head">
+          <div class="conv-title-block">
+            <div class="head-left">
+              <h2 id="conv-heading">选中会话上下文</h2>
+              <span id="conv-health-badge" class="tag tag-ok">上下文健康</span>
+            </div>
+            <div id="conv-title-text" class="conv-title-text">正在加载会话标题…</div>
+            <div id="conv-subtitle" class="muted">-</div>
+          </div>
+          <div class="conv-picker-bar">
+            <select id="conv-selector" class="field-select" aria-label="选择要查看的会话"></select>
+            <button type="button" id="btn-host-conv" class="btn btn-subtle hidden">当前窗口</button>
+            <button type="button" id="btn-open-conv" class="btn btn-subtle hidden">打开</button>
+          </div>
+        </div>
+
+        <div class="stats-strip">
+          <div class="stat-cell">
+            <span class="stat-label">当前上下文</span>
+            <span id="c-ctx" class="stat-num tabular">-</span>
+            <span id="c-peak" class="muted tabular">峰值 -</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">本会话消耗</span>
+            <span id="c-total" class="stat-num tabular">-</span>
+            <span id="c-share" class="muted tabular">占累计 0%</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">缓存命中率</span>
+            <span id="c-cache-rate" class="stat-num tabular tone-ok">-</span>
+            <span id="c-cache-tok" class="muted tabular">缓存 -</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">预估价 / 压缩</span>
+            <span id="c-cost" class="stat-num tabular">-</span>
+            <span id="c-cp" class="muted tabular">0 压缩 · 0 轮</span>
+          </div>
+        </div>
+
+        <div class="section-subhead">
+          <span>上下文窗口曲线（每轮 Prompt 大小）</span>
+          <span class="muted"><i class="dot dot-gold"></i> 压缩点（CHECKPOINT）</span>
+        </div>
+        <div id="ctx-chart" class="chart-stage"></div>
+      </section>
+
+      <section class="surface card" aria-label="会话 Token 消耗排行">
+        <div class="card-head">
+          <div class="head-left">
+            <h2>会话 Token 消耗排行</h2>
+            <span id="rank-count" class="muted">0 个会话</span>
+          </div>
+          <div class="rank-controls">
+            <input type="search" id="rank-search" class="field-input" placeholder="筛选会话…" aria-label="筛选会话标题">
+            <button type="button" id="btn-subagents" class="btn btn-subtle" title="显示或隐藏后台子代理会话">含子代理</button>
+            <div class="segmented" role="tablist" aria-label="排行榜排序">
+              <button type="button" class="seg-btn active" data-sort="totalTokens" role="tab" aria-selected="true">总 Token</button>
+              <button type="button" class="seg-btn" data-sort="currentContextTokens" role="tab" aria-selected="false">上下文</button>
+              <button type="button" class="seg-btn" data-sort="totalOutputTokens" role="tab" aria-selected="false">输出</button>
+              <button type="button" class="seg-btn" data-sort="estCostUsd" role="tab" aria-selected="false">费用</button>
+              <button type="button" class="seg-btn" data-sort="lastActivityMs" role="tab" aria-selected="false">最近</button>
+            </div>
+          </div>
+        </div>
+        <div id="rank-list" class="rank-list"></div>
+      </section>
+    </main>
+
+    <!-- ==================== TAB 4: 耗时与错误 ==================== -->
+    <main id="panel-timing" class="tab-panel hidden" role="tabpanel">
+      <section class="kpi-grid-4" aria-label="耗时与错误核心指标">
+        <article class="surface kpi-mini">
+          <span class="kpi-label">请求平均耗时</span>
+          <div id="t-avg-sec" class="kpi-num-sm tabular">-</div>
+          <div id="t-p50-p95" class="kpi-foot tabular">P50 - · P95 -</div>
+        </article>
+        <article class="surface kpi-mini">
+          <span class="kpi-label">错误与重试</span>
+          <div id="t-err-total" class="kpi-num-sm tabular tone-err">-</div>
+          <div id="t-err-rate" class="kpi-foot tabular">成功率 -</div>
+        </article>
+        <article class="surface kpi-mini">
+          <span class="kpi-label">请求高峰时段</span>
+          <div id="t-peak-req" class="kpi-num-sm tabular">-</div>
+          <div id="t-peak-req-sub" class="kpi-foot tabular">-</div>
+        </article>
+        <article class="surface kpi-mini">
+          <span class="kpi-label">错误高频时段</span>
+          <div id="t-peak-err" class="kpi-num-sm tabular">-</div>
+          <div id="t-peak-err-sub" class="kpi-foot tabular">-</div>
+        </article>
+      </section>
+
+      <!-- 24-Hour Request & Error Distribution Chart -->
+      <section class="surface card" aria-label="24小时请求与错误时间分布">
+        <div class="card-head">
+          <div class="head-left">
+            <h2>24 小时请求与错误时间分布</h2>
+            <div class="legend-inline">
+              <span class="dot-item"><i class="dot dot-blue"></i>请求次数</span>
+              <span class="dot-item"><i class="dot dot-err"></i>错误 / 重试</span>
+            </div>
+          </div>
+          <span id="t-latency-max" class="muted tabular">最长单次 -</span>
+        </div>
+        <div id="hourly-chart" class="chart-stage"></div>
+      </section>
+
+      <!-- Model Health Timeline + Daily Error Bars + Error Categories -->
+      <section class="surface card" aria-label="模型健康时间线">
+        <div class="card-head">
+          <h2>模型健康时间线（近 28 天）</h2>
+          <span id="timeline-overall" class="muted tabular">-</span>
+        </div>
+        <div id="timeline-box" class="timeline-stack"></div>
+      </section>
+
+      <section class="two-col" aria-label="模型响应耗时与错误归类">
+        <article class="surface card">
+          <div class="card-head">
+            <h2>各模型请求耗时</h2>
+            <span class="muted">平均 / P50 / P95</span>
+          </div>
+          <div id="t-model-latency" class="compact-rows"></div>
+        </article>
+
+        <article class="surface card">
+          <div class="card-head">
+            <h2>错误类型分布</h2>
+            <span id="t-err-cat-total" class="muted tabular">0 次</span>
+          </div>
+          <div id="t-err-categories" class="compact-rows"></div>
+          <div class="section-subhead">
+            <span>近 14 天每日错误数</span>
+          </div>
+          <div id="daily-err-chart" class="chart-stage"></div>
+        </article>
+      </section>
+
+      <!-- Exact-Second Recent Error Log -->
+      <section class="surface card" aria-label="错误发生时间明细">
+        <div class="card-head">
+          <h2>错误时间明细（精确到秒）</h2>
+          <span id="t-err-log-count" class="muted tabular">最近 0 条</span>
+        </div>
+        <div id="t-err-log" class="err-log-list"></div>
+      </section>
+    </main>
 
     <footer class="footer">
-      <span>账号官方 5h / 每周剩余配额请看：输入框下方 <strong>Model Selector → View Usage</strong> 或 <strong>Settings → Models</strong></span>
-      <span class="footer-right tabular"><span id="plugin-ver">v1.1.0</span> · <span id="updated-at">上次刷新：-</span></span>
+      <span>官方实时配额：输入框下方 <strong>Model Selector → View Usage</strong></span>
+      <span class="footer-right tabular"><span id="plugin-ver">v1.2.0</span> · <span id="updated-at">刷新 -</span></span>
     </footer>
   </div>
 </body>

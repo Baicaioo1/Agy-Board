@@ -1,16 +1,41 @@
 /**
  * Official Antigravity Sidecar backend for Local Usage Monitor.
- * Uses only `sidecar_sdk` and local read-only transcript parsing.
+ * Supports true zero-downtime hot-reloading of UI, parser, and updater modules.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
-import { createUsageScanner } from './parser.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const scanner = createUsageScanner();
 const app = new SidecarApp();
+
+let scanner;
+let updater;
+let readInstallMeta;
+let readInstalledVersion;
+
+function scheduleHardRestart() {
+  const timer = setTimeout(() => {
+    process.exit(0);
+  }, 260);
+  timer.unref?.();
+}
+
+async function loadModules() {
+  const bust = `?t=${Date.now()}`;
+  const parserMod = await import(pathToFileURL(join(__dirname, 'parser.mjs')).href + bust);
+  const updaterMod = await import(pathToFileURL(join(__dirname, 'updater.mjs')).href + bust);
+  scanner = parserMod.createUsageScanner();
+  readInstallMeta = updaterMod.readInstallMeta;
+  readInstalledVersion = updaterMod.readInstalledVersion;
+  updater = updaterMod.createUpdater({
+    onHotReload: loadModules,
+    onScheduleRestart: scheduleHardRestart,
+  });
+}
+
+await loadModules();
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -30,9 +55,18 @@ app.api('/api/usage', (data) => {
   const requestedId = typeof data?.conversationId === 'string' && data.conversationId.trim()
     ? data.conversationId.trim()
     : (app.config.conversationId || '');
-  return scanner.scan(requestedId);
+  const payload = scanner.scan(requestedId);
+  const meta = readInstallMeta();
+  payload.pluginMeta = {
+    version: readInstalledVersion(),
+    installedShort: meta.installedCommit.slice(0, 7),
+    repo: meta.repo,
+  };
+  return payload;
 }, 'POST');
 
-app.api('/healthz', () => ({ ok: true }), 'GET');
+app.api('/api/update/check', () => updater.check(), 'POST');
+app.api('/api/update/apply', () => updater.apply(), 'POST');
+app.api('/healthz', () => ({ ok: true, pid: process.pid }), 'GET');
 
 app.run();

@@ -24,6 +24,8 @@
   let lastData = null;
   let lastSelectSig = '';
   let pollTimer = null;
+  let updateHideTimer = null;
+  let updating = false;
 
   const $ = (id) => document.getElementById(id);
 
@@ -858,7 +860,110 @@
     renderSessionPickerAndInspector(data);
     renderRanking(data);
 
+    if (data.pluginMeta) {
+      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v1.1.0';
+      const sha = data.pluginMeta.installedShort ? ` (${data.pluginMeta.installedShort})` : '';
+      $('plugin-ver').textContent = `${ver}${sha}`;
+    }
     $('updated-at').textContent = `上次刷新：${fmtClock(data.generatedAt)}`;
+  }
+
+  function showUpdateBanner(msg, tone = 'info', autoHideMs = 0) {
+    const banner = $('update-banner');
+    const txt = $('update-banner-text');
+    if (updateHideTimer) {
+      clearTimeout(updateHideTimer);
+      updateHideTimer = null;
+    }
+    if (!msg) {
+      banner.classList.add('hidden');
+      banner.classList.remove('ok', 'err');
+      txt.textContent = '';
+      return;
+    }
+    txt.textContent = msg;
+    banner.classList.remove('hidden', 'ok', 'err');
+    if (tone === 'ok') banner.classList.add('ok');
+    if (tone === 'err') banner.classList.add('err');
+    if (autoHideMs > 0) {
+      updateHideTimer = setTimeout(() => {
+        showUpdateBanner('');
+      }, autoHideMs);
+    }
+  }
+
+  async function waitForSidecarReload(prevPid) {
+    const deadline = Date.now() + 14000;
+    // Brief wait so the old sidecar can exit before polling
+    await new Promise((r) => setTimeout(r, 450));
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch('/healthz', { cache: 'no-store' });
+        if (res.ok) {
+          const info = await res.json().catch(() => ({}));
+          if (!prevPid || !info.pid || info.pid !== prevPid) {
+            return true;
+          }
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    return false;
+  }
+
+  async function triggerHotUpdate() {
+    if (updating) return;
+    updating = true;
+    const btn = $('btn-update');
+    const lbl = $('btn-update-label');
+    btn.disabled = true;
+    lbl.textContent = '更新中…';
+    showUpdateBanner('正在检查 GitHub 仓库最新版本…', 'info');
+
+    let prevPid = 0;
+    try {
+      const h = await fetch('/healthz', { cache: 'no-store' });
+      if (h.ok) {
+        const j = await h.json().catch(() => ({}));
+        prevPid = Number(j.pid) || 0;
+      }
+    } catch {}
+
+    try {
+      const fetcher = (window.sidecar && window.sidecar.fetch) ? window.sidecar.fetch : fetch;
+      const res = await fetcher('/api/update/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data.ok) {
+        showUpdateBanner(data.error || '更新失败，请稍后重试', 'err');
+        return;
+      }
+      if (!data.updated) {
+        showUpdateBanner(data.message || '已是最新版本', 'ok', 4500);
+        return;
+      }
+      showUpdateBanner(data.message || '更新成功，正在热重载…', 'ok');
+      if (data.needsRestart) {
+        const reconnected = await waitForSidecarReload(prevPid);
+        if (!reconnected) {
+          showUpdateBanner('更新已写入完成！核心服务正在重启，请关闭并重新打开本侧边栏即可加载新版。', 'ok');
+          return;
+        }
+      } else {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      window.location.reload();
+    } catch (err) {
+      showUpdateBanner(`一键更新失败：${err && err.message ? err.message : String(err)}`, 'err');
+    } finally {
+      updating = false;
+      btn.disabled = false;
+      lbl.textContent = '热更新';
+    }
   }
 
   function showError(msg) {
@@ -925,6 +1030,10 @@
     });
 
     $('btn-refresh').addEventListener('click', () => void fetchAndRender());
+
+    $('btn-update').addEventListener('click', () => void triggerHotUpdate());
+
+    $('btn-update-close').addEventListener('click', () => showUpdateBanner(''));
 
     $('btn-auto').addEventListener('click', () => {
       autoRefresh = !autoRefresh;

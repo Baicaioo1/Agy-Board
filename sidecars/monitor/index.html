@@ -40,11 +40,22 @@
               <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
             </svg>
           </button>
+          <button type="button" id="btn-update" class="btn btn-ghost" title="从 GitHub 仓库检查并一键热更新">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span id="btn-update-label">热更新</span>
+          </button>
           <button type="button" id="btn-auto" class="btn btn-ghost active" title="每 5 秒自动刷新">实时</button>
           <button type="button" id="btn-refresh" class="btn btn-primary" title="立即刷新">刷新</button>
         </div>
       </div>
     </header>
+
+    <div id="update-banner" class="update-banner hidden" role="status" aria-live="polite">
+      <span id="update-banner-text"></span>
+      <button type="button" id="btn-update-close" class="btn btn-xs" aria-label="关闭提示">关闭</button>
+    </div>
 
     <div id="error-banner" class="error-banner hidden" role="alert"></div>
 
@@ -247,7 +258,7 @@
 
     <footer class="footer">
       <span>账号官方 5h / 每周剩余配额请看：输入框下方 <strong>Model Selector → View Usage</strong> 或 <strong>Settings → Models</strong></span>
-      <span id="updated-at" class="tabular">上次刷新：-</span>
+      <span class="footer-right tabular"><span id="plugin-ver">v1.1.0</span> · <span id="updated-at">上次刷新：-</span></span>
     </footer>
   </div>
 </body>

@@ -30,9 +30,10 @@ git clone https://github.com/Baicaioo1/local-usage-monitor.git "$env:USERPROFILE
 node "$env:USERPROFILE\local-usage-monitor\install.mjs"
 ```
 
-### 后续同步更新
-在已克隆目录中执行：
-- **macOS**：`cd ~/local-usage-monitor && git pull && node install.mjs`
-- **Windows**：`cd "$env:USERPROFILE\local-usage-monitor"; git pull; node install.mjs`
+### 后续一键热更新（免命令行）
+安装完成后，以后有新版本时只需在侧边栏面板右上角点击 **「热更新」** 按钮：
+- 自动对接 GitHub 仓库拉取最新文件并保留本机 `node` 路径；
+- 仅前端更新自动刷新页面，涉及后端更新自动重启 Sidecar 并自动重载，全程无需手动敲命令或重启 Antigravity。
+- 若使用私有仓库，请确保目标电脑已登录 `gh auth login` 或配置好 Git 凭据管理器（macOS Keychain / Windows Git Credential Manager）。
 
 安装完成后打开（或重启）Antigravity，进入 **Customizations → Installed** 确认 **「本地用量看板」** 已开启即可在侧边栏打开。

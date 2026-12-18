@@ -422,7 +422,7 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
         }
       }
 
-      // Preserve this machine's existing working Node.js command in sidecar.json
+      // Preserve working Node.js command; on Windows prefer portable "node" when on PATH
       let existingCmd = '';
       const localSidecarPath = join(PLUGIN_DIR, 'sidecars', 'monitor', 'sidecar.json');
       if (existsSync(localSidecarPath)) {
@@ -433,7 +433,12 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
           }
         } catch {}
       }
-      parsedSidecar.command = existingCmd || process.execPath;
+      if (process.platform === 'win32') {
+        const whereNode = await execFileAsync('where.exe', ['node'], { timeoutMs: 3000 });
+        parsedSidecar.command = whereNode.ok ? 'node' : (existingCmd || process.execPath);
+      } else {
+        parsedSidecar.command = existingCmd || process.execPath;
+      }
       fetched.files.set('sidecars/monitor/sidecar.json', Buffer.from(JSON.stringify(parsedSidecar, null, 2) + '\n', 'utf8'));
 
       // Detect whether hot module reload or full process restart is required
@@ -445,7 +450,12 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
         let changed = true;
         if (existsSync(dest)) {
           try {
-            changed = !readFileSync(dest).equals(nextBuf);
+            if (rel === 'sidecars/monitor/sidecar.json') {
+              const oldParsed = JSON.parse(readFileSync(dest, 'utf8'));
+              changed = JSON.stringify(oldParsed) !== JSON.stringify(parsedSidecar);
+            } else {
+              changed = !readFileSync(dest).equals(nextBuf);
+            }
           } catch {}
         }
         if (changed) {

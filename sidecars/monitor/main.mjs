@@ -3,10 +3,10 @@
  * Supports true zero-downtime hot-reloading of UI, parser, quota, and updater modules.
  * Hardened so background CLI / filesystem errors can never crash startup before readiness.
  */
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SidecarApp, Response } from 'sidecar_sdk';
 
 // Never let a background async error terminate the sidecar prematurely
 process.on('unhandledRejection', (err) => {
@@ -16,6 +16,37 @@ process.on('uncaughtException', (err) => {
   console.error('[sidecar] uncaughtException:', err?.stack || err);
 });
 
+async function loadSidecarSdk() {
+  try {
+    return await import('sidecar_sdk');
+  } catch (bareErr) {
+    const home = homedir();
+    const candidates = [];
+    const envAppDir = typeof process.env.ANTIGRAVITY_APP_DATA_DIR === 'string'
+      ? process.env.ANTIGRAVITY_APP_DATA_DIR.trim()
+      : '';
+    if (envAppDir) candidates.push(join(envAppDir, 'lib', 'node_modules', 'sidecar_sdk', 'index.mjs'));
+    candidates.push(
+      join(home, '.gemini', 'antigravity', 'lib', 'node_modules', 'sidecar_sdk', 'index.mjs'),
+      join(home, '.gemini', 'config', 'node_modules', 'sidecar_sdk', 'index.mjs'),
+      join(home, '.gemini', 'antigravity-ide', 'lib', 'node_modules', 'sidecar_sdk', 'index.mjs'),
+    );
+    if (typeof process.env.NODE_PATH === 'string' && process.env.NODE_PATH.trim()) {
+      for (const dir of process.env.NODE_PATH.split(delimiter)) {
+        if (dir.trim()) candidates.push(join(dir.trim(), 'sidecar_sdk', 'index.mjs'));
+      }
+    }
+    for (const p of candidates) {
+      if (existsSync(p)) {
+        return await import(pathToFileURL(p).href);
+      }
+    }
+    throw new Error(`Failed to resolve sidecar_sdk (${bareErr?.message || bareErr}). Checked: ${candidates.join(', ')}`);
+  }
+}
+
+const { SidecarApp, Response } = await loadSidecarSdk();
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = new SidecarApp();
 
@@ -23,7 +54,7 @@ let scanner = null;
 let updater = null;
 let quotaMonitor = null;
 let readInstallMeta = () => ({ repo: '', branch: 'main', installedCommit: '' });
-let readInstalledVersion = () => '1.3.1';
+let readInstalledVersion = () => '1.3.3';
 let readyStarted = false;
 
 function scheduleHardRestart() {

@@ -1522,7 +1522,7 @@
     evaluateQuotaAlerts(data);
 
     if (data.pluginMeta) {
-      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.1.0';
+      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.1.1';
       const sha = data.pluginMeta.installedShort ? ` (${data.pluginMeta.installedShort})` : '';
       $('plugin-ver').textContent = `${ver}${sha}`;
     }

@@ -54,7 +54,7 @@ let scanner = null;
 let updater = null;
 let quotaMonitor = null;
 let readInstallMeta = () => ({ repo: '', branch: 'main', installedCommit: '' });
-let readInstalledVersion = () => '2.1.0';
+let readInstalledVersion = () => '2.1.1';
 let readyStarted = false;
 
 function scheduleHardRestart() {
@@ -133,6 +133,7 @@ async function loadModules({ startQuotaNow = false } = {}) {
             error: '演示模式下不启动系统终端。',
           };
         },
+        noteUiActivity() {},
       };
     } catch (err) {
       console.error('[sidecar] invalid AGY_DEMO_QUOTA_JSON:', err?.message || err);
@@ -140,6 +141,7 @@ async function loadModules({ startQuotaNow = false } = {}) {
   } else if (typeof parserMod.createOfficialQuotaMonitor === 'function') {
     quotaMonitor = parserMod.createOfficialQuotaMonitor({
       getLocalBucketUsage: (poolId, startMs, endMs) => scanner.getLocalBucketUsage(poolId, startMs, endMs),
+      getLocalActivitySig: () => scanner.getLocalActivitySig(),
     });
     if (startQuotaNow || readyStarted) {
       startQuotaDeferred();
@@ -168,6 +170,7 @@ app.page('/app.js', serveStatic('app.js', 'application/javascript; charset=utf-8
 
 app.api('/api/usage', (data) => {
   if (!scanner) return { error: 'scanner initializing', serverPid: process.pid };
+  quotaMonitor?.noteUiActivity?.();
   const requestedId = typeof data?.conversationId === 'string' && data.conversationId.trim()
     ? data.conversationId.trim()
     : (app.config.conversationId || '');

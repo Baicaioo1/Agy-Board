@@ -2,6 +2,11 @@
 
 All notable changes to **Agy-Borad** (`local-usage-monitor` / **本地用量看板**) are documented in this file.
 
+## v2.1.1 — 2026-12-21
+- **Fix Windows 15-Minute Terminal Flash (`auto_updater.go`)**: Scoped official `AGY_CLI_DISABLE_AUTO_UPDATE=true` solely to sidecar-spawned `agy` child processes (`usage --json`, `login --status`, `login`), preventing `agy.exe`'s built-in 15-minute background updater from spawning an unhidden Windows Terminal window without touching user shell profiles or `settings.json`.
+- **Eliminate `cli-*.log` Disk Accumulation**: Passes official `--log-file` (`/dev/null` on macOS/Linux; single truncated `agy-quota-poll.log` inside the sidecar data directory on Windows) to background `agy` invocations, with automatic retry fallback for older CLI versions that do not support `--log-file`.
+- **Adaptive Demand-Driven Quota Polling**: Replaced fixed 45-second 24/7 polling with lightweight local transcript `stat` change detection (`getLocalActivitySig()`): 60s when panel is open with new usage, 3m when panel is open idle or during active background coding, 15m when completely idle, and paused in the background when `agy` CLI is not installed or signed out.
+
 ## v2.1.0 — 2026-12-19
 - **In-Panel `agy` CLI Login & Install Assistant**: Added a contextual frosted-glass assist card and header action button in the **额度统计** tab whenever `agy` CLI is not installed or not signed in — supports one-click browser login (`agy login`), visible native Terminal / PowerShell launch for install or SSO login (Windows uses UTF-16LE `-EncodedCommand`, macOS uses Terminal.app, Linux detects installed terminal emulators), one-click command copy, clickable authorization URL fallback, and automatic status polling. Automatically stays hidden once signed in.
 - **Accurate Auth State Detection (`agy login --status`)**: Distinguishes `not_installed`, `not_logged_in`, and transient read errors via official `agy login --status`, exposing `/api/quota/auth-status`, `/api/quota/login`, and `/api/quota/open-terminal`.

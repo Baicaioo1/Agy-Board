@@ -1452,13 +1452,73 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), extraRoot
     };
   }
 
-  return { scan, getLocalBucketUsage };
+  function getLocalActivitySig() {
+    let fileCount = 0;
+    let totalBytes = 0;
+    let maxMtimeMs = 0;
+    for (const root of dataRoots) {
+      const brainDir = join(root.dir, 'brain');
+      if (!existsSync(brainDir)) continue;
+      let entries = [];
+      try {
+        entries = readdirSync(brainDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const dirent of entries) {
+        if (!dirent.isDirectory() || !UUID_RE.test(dirent.name)) continue;
+        const transcriptPath = join(brainDir, dirent.name, '.system_generated', 'logs', 'transcript.jsonl');
+        try {
+          const st = statSync(transcriptPath);
+          if (!st.isFile() || st.size === 0 || st.size > MAX_TRANSCRIPT_BYTES) continue;
+          fileCount += 1;
+          totalBytes += st.size;
+          if (st.mtimeMs > maxMtimeMs) maxMtimeMs = st.mtimeMs;
+        } catch {}
+      }
+    }
+    return `${fileCount}:${totalBytes}:${Math.round(maxMtimeMs)}`;
+  }
+
+  return { scan, getLocalBucketUsage, getLocalActivitySig };
 }
 
 // ==================== OFFICIAL ANTIGRAVITY QUOTA READER (`agy usage --json`) ====================
-const QUOTA_POLL_MS = 45 * 1000;
+const QUOTA_TICK_MS = 30 * 1000;
+const UI_ACTIVE_WINDOW_MS = 35 * 1000;
+const POLL_PANEL_ACTIVE_MS = 60 * 1000;
+const POLL_PANEL_IDLE_MS = 3 * 60 * 1000;
+const POLL_BG_ACTIVE_MS = 3 * 60 * 1000;
+const POLL_BG_IDLE_MS = 15 * 60 * 1000;
 const QUOTA_CLI_TIMEOUT_MS = 18 * 1000;
 const MAX_QUOTA_SAMPLES = 40;
+
+export function buildAgySubprocessEnv(baseEnv = process.env) {
+  return { ...baseEnv, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+}
+
+export function resolveQuietAgyLogPath(dataDir, platform = process.platform) {
+  if (platform !== 'win32') return '/dev/null';
+  return join(dataDir || defaultQuotaDataDir(), 'agy-quota-poll.log');
+}
+
+export function shouldRunScheduledQuotaPoll({
+  nowMs,
+  lastFetchMs,
+  lastUiHitMs,
+  status,
+  hasNewLocalActivity,
+} = {}) {
+  if (!lastFetchMs) return true;
+  const uiOpen = lastUiHitMs > 0 && (nowMs - lastUiHitMs) <= UI_ACTIVE_WINDOW_MS;
+  if (status === 'unavailable' || status === 'needs_login') {
+    return uiOpen && (nowMs - lastFetchMs) >= POLL_PANEL_ACTIVE_MS;
+  }
+  const intervalMs = uiOpen
+    ? (hasNewLocalActivity ? POLL_PANEL_ACTIVE_MS : POLL_PANEL_IDLE_MS)
+    : (hasNewLocalActivity ? POLL_BG_ACTIVE_MS : POLL_BG_IDLE_MS);
+  return (nowMs - lastFetchMs) >= intervalMs;
+}
 
 function agyCandidates() {
   const list = [];
@@ -1564,7 +1624,7 @@ function defaultQuotaDataDir() {
   return join(homedir(), '.gemini', 'antigravity', 'sidecar_data', 'local-usage-monitor', 'monitor', 'data');
 }
 
-function execAgyAsync(cmd, args, timeoutMs = QUOTA_CLI_TIMEOUT_MS) {
+function execSubprocessAsync(cmd, args, { timeoutMs = QUOTA_CLI_TIMEOUT_MS, env = process.env } = {}) {
   return new Promise((resolvePromise) => {
     try {
       execFile(cmd, args, {
@@ -1572,6 +1632,7 @@ function execAgyAsync(cmd, args, timeoutMs = QUOTA_CLI_TIMEOUT_MS) {
         timeout: timeoutMs,
         maxBuffer: 2 * 1024 * 1024,
         windowsHide: true,
+        env,
       }, (err, stdout, stderr) => {
         resolvePromise({
           ok: !err,
@@ -1591,6 +1652,22 @@ function execAgyAsync(cmd, args, timeoutMs = QUOTA_CLI_TIMEOUT_MS) {
       });
     }
   });
+}
+
+async function execAgyCliAsync(bin, subArgs, { timeoutMs = QUOTA_CLI_TIMEOUT_MS, dataDir = null } = {}) {
+  const env = buildAgySubprocessEnv();
+  const logPath = resolveQuietAgyLogPath(dataDir);
+  if (logPath !== '/dev/null') {
+    try {
+      mkdirSync(dirname(logPath), { recursive: true });
+      writeFileSync(logPath, '', 'utf8');
+    } catch {}
+  }
+  const res = await execSubprocessAsync(bin, ['--log-file', logPath, ...subArgs], { timeoutMs, env });
+  if (!res.ok && /(?:flag provided but not defined|unknown flag).*log-file/i.test(`${res.stderr}\n${res.error}`)) {
+    return execSubprocessAsync(bin, subArgs, { timeoutMs, env });
+  }
+  return res;
 }
 
 function inferQuotaGroupId(groupName, bucketId) {
@@ -1700,8 +1777,9 @@ function saveQuotaStore(filePath, store) {
 
 export function createOfficialQuotaMonitor({
   dataDir = defaultQuotaDataDir(),
-  pollIntervalMs = QUOTA_POLL_MS,
+  pollIntervalMs = QUOTA_TICK_MS,
   getLocalBucketUsage = null,
+  getLocalActivitySig = null,
 } = {}) {
   const storePath = join(dataDir, 'quota-samples.json');
   const store = loadQuotaStore(storePath);
@@ -1725,6 +1803,14 @@ export function createOfficialQuotaMonitor({
   let timer = null;
   let activeLoginProc = null;
   let activeLoginTimer = null;
+  let lastAttemptMs = 0;
+  let lastUiHitMs = 0;
+  let lastActivitySigAtFetch = '';
+
+  function safeGetActivitySig() {
+    if (typeof getLocalActivitySig !== 'function') return '';
+    try { return String(getLocalActivitySig() || ''); } catch { return ''; }
+  }
 
   function emptyLoginFlow(overrides = {}) {
     return { active: false, mode: '', startedAtMs: 0, message: '', authUrl: '', error: '', ...overrides };
@@ -1814,16 +1900,18 @@ export function createOfficialQuotaMonitor({
     if (inFlight) return inFlight;
     const nowMs = Date.now();
     if (!force && state.status === 'ok' && nowMs - state.fetchedAtMs < 8000) return getSnapshot();
+    const sigBefore = safeGetActivitySig();
+    lastAttemptMs = nowMs;
     state.refreshing = true;
     inFlight = (async () => {
       try {
         const bin = resolveAgyBinary();
         state.cliPath = bin;
-        const res = await execAgyAsync(bin, ['usage', '--json'], QUOTA_CLI_TIMEOUT_MS);
+        const res = await execAgyCliAsync(bin, ['usage', '--json'], { timeoutMs: QUOTA_CLI_TIMEOUT_MS, dataDir });
         const doneMs = Date.now();
         if (!res.ok) {
           const notFound = isNotFoundResult(res);
-          const statusRes = notFound ? null : await execAgyAsync(bin, ['login', '--status'], 6000);
+          const statusRes = notFound ? null : await execAgyCliAsync(bin, ['login', '--status'], { timeoutMs: 6000, dataDir });
           const cls = classifyAgyAuthFailure({ notFound, statusRes, usageRes: res });
           const preserveOk = state.buckets.length > 0 && cls.authState !== 'not_logged_in' && !notFound;
           state = {
@@ -1838,7 +1926,7 @@ export function createOfficialQuotaMonitor({
         }
         const parsed = parseAgyUsageJson(res.stdout);
         if (!parsed) {
-          const statusRes = await execAgyAsync(bin, ['login', '--status'], 6000);
+          const statusRes = await execAgyCliAsync(bin, ['login', '--status'], { timeoutMs: 6000, dataDir });
           const cls = classifyAgyAuthFailure({ notFound: false, statusRes, usageRes: res });
           const fallbackErr = cls.authState === 'not_logged_in'
             ? cls.error
@@ -1881,6 +1969,7 @@ export function createOfficialQuotaMonitor({
         };
         return getSnapshot();
       } finally {
+        lastActivitySigAtFetch = sigBefore;
         state.refreshing = false;
         inFlight = null;
       }
@@ -1909,7 +1998,7 @@ export function createOfficialQuotaMonitor({
     if (state.status !== 'ok' && !state.loginFlow.active) {
       const bin = resolveAgyBinary();
       state.cliPath = bin;
-      const statusRes = await execAgyAsync(bin, ['login', '--status'], 5000);
+      const statusRes = await execAgyCliAsync(bin, ['login', '--status'], { timeoutMs: 5000, dataDir });
       if (statusRes.ok) {
         state.cliInstalled = true;
         state.authState = 'logged_in';
@@ -1941,7 +2030,7 @@ export function createOfficialQuotaMonitor({
   async function startLogin() {
     const bin = resolveAgyBinary();
     state.cliPath = bin;
-    const statusRes = await execAgyAsync(bin, ['login', '--status'], 5000);
+    const statusRes = await execAgyCliAsync(bin, ['login', '--status'], { timeoutMs: 5000, dataDir });
     if (statusRes.ok) {
       state.cliInstalled = true;
       state.authState = 'logged_in';
@@ -1996,7 +2085,7 @@ export function createOfficialQuotaMonitor({
     };
 
     try {
-      const child = spawn(bin, ['login'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      const child = spawn(bin, ['login'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: buildAgySubprocessEnv() });
       activeLoginProc = child;
       state.loginFlow = emptyLoginFlow({
         active: true,
@@ -2087,20 +2176,20 @@ export function createOfficialQuotaMonitor({
         ? 'curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH" && agy login'
         : 'export PATH="$HOME/.local/bin:$PATH"; agy login && agy usage';
       const escaped = cmd.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-      launchRes = await execAgyAsync('osascript', [
+      launchRes = await execSubprocessAsync('osascript', [
         '-e', 'tell application "Terminal" to activate',
         '-e', `tell application "Terminal" to do script "${escaped}"`,
-      ], 6000);
+      ], { timeoutMs: 6000 });
     } else if (process.platform === 'win32') {
       const psScript = action === 'install'
         ? 'Write-Host "[Agy-Borad] 正在安装官方 agy CLI..." -ForegroundColor Cyan; irm https://antigravity.google/cli/install.ps1 | iex; $env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; Write-Host "[Agy-Borad] 正在启动官方 agy login..." -ForegroundColor Cyan; agy login; agy usage'
         : '$env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; Write-Host "[Agy-Borad] 正在启动官方 agy login..." -ForegroundColor Cyan; agy login; agy usage';
       const encoded = buildWindowsEncodedCommand(psScript);
-      launchRes = await execAgyAsync('powershell.exe', [
+      launchRes = await execSubprocessAsync('powershell.exe', [
         '-NoProfile',
         '-Command',
         `Start-Process powershell.exe -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-EncodedCommand','${encoded}'`,
-      ], 6000);
+      ], { timeoutMs: 6000 });
     } else {
       const bashCmd = action === 'install'
         ? 'curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH" && agy login; exec bash'
@@ -2113,7 +2202,7 @@ export function createOfficialQuotaMonitor({
       ];
       let foundTerm = false;
       for (const [term, args] of terms) {
-        const probe = await execAgyAsync('which', [term], 2000);
+        const probe = await execSubprocessAsync('which', [term], { timeoutMs: 2000 });
         if (probe.ok) {
           foundTerm = true;
           try {
@@ -2162,10 +2251,38 @@ export function createOfficialQuotaMonitor({
     };
   }
 
+  function noteUiActivity() {
+    const nowMs = Date.now();
+    lastUiHitMs = nowMs;
+    if (!inFlight && state.status !== 'loading' && (nowMs - lastAttemptMs) >= POLL_PANEL_ACTIVE_MS) {
+      if (state.status === 'ok' || state.status === 'error') {
+        const curSig = safeGetActivitySig();
+        const hasNewLocalActivity = Boolean(curSig && curSig !== lastActivitySigAtFetch);
+        if (hasNewLocalActivity || (nowMs - lastAttemptMs) >= POLL_PANEL_IDLE_MS) {
+          void refresh({ force: true });
+        }
+      }
+    }
+  }
+
   function start() {
     void refresh({ force: true });
     if (timer) clearInterval(timer);
-    timer = setInterval(() => { void refresh({ force: true }); }, Math.max(15000, pollIntervalMs));
+    const tickMs = Math.max(15000, Math.min(pollIntervalMs || QUOTA_TICK_MS, QUOTA_TICK_MS));
+    timer = setInterval(() => {
+      if (inFlight) return;
+      const curSig = safeGetActivitySig();
+      const hasNewLocalActivity = Boolean(curSig && curSig !== lastActivitySigAtFetch);
+      if (shouldRunScheduledQuotaPoll({
+        nowMs: Date.now(),
+        lastFetchMs: lastAttemptMs,
+        lastUiHitMs,
+        status: state.status,
+        hasNewLocalActivity,
+      })) {
+        void refresh({ force: true });
+      }
+    }, tickMs);
     timer.unref?.();
   }
 
@@ -2174,5 +2291,5 @@ export function createOfficialQuotaMonitor({
     clearLoginChild();
   }
 
-  return { start, stop, refresh, getSnapshot, getAuthStatus, startLogin, openTerminalHelper };
+  return { start, stop, refresh, getSnapshot, getAuthStatus, startLogin, openTerminalHelper, noteUiActivity };
 }

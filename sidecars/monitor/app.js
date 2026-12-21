@@ -211,7 +211,11 @@
   // Theme toggle
   function applyTheme(theme) {
     const mode = theme === 'light' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', mode);
+    const root = document.documentElement;
+    root.classList.add('theme-switching');
+    root.setAttribute('data-theme', mode);
+    void root.offsetHeight;
+    requestAnimationFrame(() => root.classList.remove('theme-switching'));
     saveVal(STORAGE_KEYS.theme, mode);
     const btn = $('btn-theme');
     if (btn) {
@@ -1522,7 +1526,7 @@
     evaluateQuotaAlerts(data);
 
     if (data.pluginMeta) {
-      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.1.1';
+      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.1.2';
       const sha = data.pluginMeta.installedShort ? ` (${data.pluginMeta.installedShort})` : '';
       $('plugin-ver').textContent = `${ver}${sha}`;
     }
@@ -1986,6 +1990,10 @@
     const params = new URLSearchParams(window.location.search);
     const paramTheme = params.get('theme');
     const paramTab = params.get('tab');
+    const paramStatic = params.get('static') === '1';
+    if (paramStatic) {
+      document.documentElement.setAttribute('data-static', '1');
+    }
     urlShowAlert = params.get('showAlert') === '1';
     urlHideAlert = params.get('hideAlert') === '1';
 

@@ -12,7 +12,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p align="center">
-  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/version-v2.1.1-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.1" /></a>
+  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/version-v2.1.2-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.2" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D18-32d583?style=flat-square&logo=node.js&logoColor=white&labelColor=0f172a" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/runtime%20deps-0-38c9c0?style=flat-square&labelColor=0f172a" alt="0 Runtime Dependencies" />
   <img src="https://img.shields.io/badge/policy-Zero%20CDP%20·%20Read--Only-a78bfa?style=flat-square&labelColor=0f172a" alt="Compliant" />
@@ -58,7 +58,7 @@
 ## Four-Tab Tour
 
 - **Overview**: Period selector (`5h / Today / 7d / 30d / All`) inside the panel, smooth Bezier gradient sparklines, deterministic 8-color model breakdown (consistent across dual donuts), crisp fixed-`12px` CSS-Grid heatmap (`00–04时`–`20–24时`), `USD / CNY` toggle, and merged **App + CLI + `CHECKPOINT`** totals.
-- **Official Quota**: Auto-syncs both **Gemini** and **Claude & GPT** pools via `agy usage --json` every 45s, aligned strictly to official `[reset_time - window, reset_time]` cycles with live Δcost/Δused slope calibration and multi-device floor detection.
+- **Official Quota**: Auto-syncs both **Gemini** and **Claude & GPT** pools via `agy usage --json` with adaptive demand-driven polling (60s active panel / 3m active background coding / 15m idle), isolates CLI auto-updater popups and log spam, offers in-panel login assistance when signed out, and aligns strictly to official `[reset_time - window, reset_time]` cycles with live Δcost/Δused slope calibration.
 - **Low-Quota Alert Modal**: Smooth frosted-glass modal triggers at startup and each threshold crossing (`25% / 20% / 15% / 10% / 5% / 0%` exhausted).
 - **Sessions & Timing/Errors**: Official conversation title decoding, searchable token ranking, context growth chart, latency metrics (avg / P50 / P95 / max), 24h distribution, 28d health timeline, and exact-second error log with conversation jump.
 
@@ -118,6 +118,11 @@ One-click in-panel **Hot Update** pulls directly over zero-auth public HTTPS (`r
 > Auto-synced from `CHANGELOG.md` via GitHub Actions.
 
 <!-- AUTO:RELEASES:START -->
+### v2.1.2 — 2026-12-21
+- **Fix Light-Mode Theme Transition Flash & Active Pill Contrast**: Wrapped `applyTheme()` with a `.theme-switching` transition guard and layout flush so switching dark → light never flashes white-on-white active tabs/segments; sharpened light-mode `--fg-2` / `--fg-muted` tokens and added subtle ring elevation on active `.nav-tab` and `.seg-btn` pills.
+- **Deterministic Unclipped 2x README Screenshots**: Upgraded `scripts/capture-screenshots.mjs` to drive headless Chrome directly over CDP (`static=1`, awaiting rendered DOM/fonts and exact panel `opacity === '1'`, dynamically sizing each shot to full `.shell` height), eliminating the washed-out mid-fade `overview-light.png` and bottom card cutoffs across `overview`, `sessions`, and `timing`.
+- **Docs Sync**: Updated stale `45s` polling references in `README.md`, `docs/README.en.md`, and dark/light architecture SVGs to match adaptive polling.
+
 ### v2.1.1 — 2026-12-21
 - **Fix Windows 15-Minute Terminal Flash (`auto_updater.go`)**: Scoped official `AGY_CLI_DISABLE_AUTO_UPDATE=true` solely to sidecar-spawned `agy` child processes (`usage --json`, `login --status`, `login`), preventing `agy.exe`'s built-in 15-minute background updater from spawning an unhidden Windows Terminal window without touching user shell profiles or `settings.json`.
 - **Eliminate `cli-*.log` Disk Accumulation**: Passes official `--log-file` (`/dev/null` on macOS/Linux; single truncated `agy-quota-poll.log` inside the sidecar data directory on Windows) to background `agy` invocations, with automatic retry fallback for older CLI versions that do not support `--log-file`.
@@ -131,11 +136,6 @@ One-click in-panel **Hot Update** pulls directly over zero-auth public HTTPS (`r
 ### v2.0.1 — 2026-12-19
 - **Windows Hot-Update & Installer Runtime Fix**: Added `isHostElectronExe()` guard in `sidecars/monitor/updater.mjs` and `install.mjs` so `sidecar.json` `"command"` keeps `"node"` (or any valid standalone Node path) and never writes `Antigravity.exe` / Electron GUI binaries (which exit immediately without host-injected `ELECTRON_RUN_AS_NODE=1` and cause `exited prematurely before becoming ready`); automatically self-heals corrupted `sidecar.json` entries on update.
 - **No-Node Windows Fallback in `install.ps1`**: Falls back to `$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe` with `ELECTRON_RUN_AS_NODE=1` when standalone `node.exe` is not on `PATH`; `install.mjs` also passes `ELECTRON_RUN_AS_NODE=1` during `--check` module syntax verification.
-
-### v2.0.0 — 2026-12-19
-- **Public Release & Rename**: Renamed repository to public `Baicaioo1/Agy-Borad` (plugin/app display name remains `本地用量看板` / `local-usage-monitor`), with zero-auth public HTTPS hot-update support (`raw.githubusercontent.com` + GitHub REST API) and seamless migration from legacy `local-usage-monitor` installs.
-- **Multi-Layer Frosted-Glass UI Refactor**: Sculpted floating glass header with live status pill and full-width 4-column icon tab bar; moved Overview period selector inside the Overview panel; added ultra-subtle SVG glass grain, recessed glass wells, smooth panel transitions, and cubic-Bezier gradient sparklines.
-- **Illustrated Docs & Auto-Sync Pipeline**: Added 2x fictional demo screenshots (Dark / Light / Quota / Alert / Sessions / Timing), adaptive dark/light architecture SVGs, one-command `install.sh` / `install.ps1` installers, bilingual README (`README.md` + `docs/README.en.md`), and GitHub Actions auto-sync (`scripts/sync-readme.mjs`).
 
 Full history → [CHANGELOG.md](../CHANGELOG.md)
 <!-- AUTO:RELEASES:END -->

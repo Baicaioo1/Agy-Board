@@ -3,8 +3,8 @@
  * Generates sanitized, fictional 2x README screenshots using headless Chrome.
  * Zero real user data or local paths are ever read or embedded.
  */
-import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -201,7 +201,78 @@ async function waitHealth(url) {
   throw new Error('Demo sidecar failed to become ready');
 }
 
+async function waitCdpEndpoint(profileDir) {
+  const portFile = join(profileDir, 'DevToolsActivePort');
+  for (let i = 0; i < 80; i += 1) {
+    if (existsSync(portFile)) {
+      const cdpPort = Number(readFileSync(portFile, 'utf8').trim().split(/\r?\n/)[0]);
+      if (cdpPort > 0) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
+          if (r.ok) {
+            const targets = await r.json();
+            const page = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+            if (page) return page.webSocketDebuggerUrl;
+          }
+        } catch {}
+      }
+    }
+    await new Promise((r) => setTimeout(r, 125));
+  }
+  throw new Error('Headless Chrome CDP endpoint failed to become ready');
+}
+
+function createCdpClient(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  let nextId = 1;
+  const pending = new Map();
+
+  const ready = new Promise((resolveOpen, rejectOpen) => {
+    ws.addEventListener('open', () => resolveOpen(), { once: true });
+    ws.addEventListener('error', (err) => rejectOpen(err?.error || new Error('CDP WebSocket error')), { once: true });
+  });
+
+  ws.addEventListener('message', (ev) => {
+    let msg;
+    try { msg = JSON.parse(String(ev.data)); } catch { return; }
+    if (!msg.id || !pending.has(msg.id)) return;
+    const { resolve: res, reject: rej } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) rej(new Error(msg.error.message || JSON.stringify(msg.error)));
+    else res(msg.result);
+  });
+
+  ws.addEventListener('close', () => {
+    for (const { reject: rej } of pending.values()) rej(new Error('CDP WebSocket closed'));
+    pending.clear();
+  });
+
+  async function call(method, params = {}) {
+    await ready;
+    const id = nextId++;
+    return new Promise((res, rej) => {
+      pending.set(id, { resolve: res, reject: rej });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async function evalValue(expression) {
+    const out = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (out?.exceptionDetails) {
+      throw new Error(out.exceptionDetails.text || 'Runtime.evaluate failed');
+    }
+    return out?.result?.value;
+  }
+
+  function close() {
+    try { ws.close(); } catch {}
+  }
+
+  return { ready, call, evalValue, close };
+}
+
 const tmpAppData = mkdtempSync(join(tmpdir(), 'agy-borad-demo-'));
+const tmpProfile = mkdtempSync(join(tmpdir(), 'agy-borad-chrome-'));
 mkdirSync(OUT_DIR, { recursive: true });
 createFictionalAppData(tmpAppData);
 
@@ -223,34 +294,108 @@ const serverProc = spawn(process.execPath, ['main.mjs'], {
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 
+let chromeProc = null;
+let cdp = null;
+
 try {
   await waitHealth(`http://127.0.0.1:${PORT}/healthz`);
+
+  chromeProc = spawn(CHROME, [
+    '--headless=new',
+    '--disable-gpu',
+    '--hide-scrollbars',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${tmpProfile}`,
+    'about:blank',
+  ], { stdio: 'ignore' });
+
+  const wsUrl = await waitCdpEndpoint(tmpProfile);
+  cdp = createCdpClient(wsUrl);
+  await cdp.ready;
+  await cdp.call('Page.enable');
+  await cdp.call('Runtime.enable');
+
   const shots = [
-    { file: 'overview-dark.png', query: 'tab=overview&theme=dark&hideAlert=1', size: '960,860' },
-    { file: 'overview-light.png', query: 'tab=overview&theme=light&hideAlert=1', size: '960,860' },
-    { file: 'quota-dark.png', query: 'tab=quota&theme=dark&hideAlert=1', size: '960,820' },
-    { file: 'alert-dark.png', query: 'tab=overview&theme=dark&showAlert=1', size: '960,720' },
-    { file: 'sessions-dark.png', query: 'tab=sessions&theme=dark&hideAlert=1', size: '960,820' },
-    { file: 'timing-dark.png', query: 'tab=timing&theme=dark&hideAlert=1', size: '960,860' },
+    { file: 'overview-dark.png', tab: 'overview', theme: 'dark', query: 'tab=overview&theme=dark&hideAlert=1&static=1', fullHeight: true },
+    { file: 'overview-light.png', tab: 'overview', theme: 'light', query: 'tab=overview&theme=light&hideAlert=1&static=1', fullHeight: true },
+    { file: 'quota-dark.png', tab: 'quota', theme: 'dark', query: 'tab=quota&theme=dark&hideAlert=1&static=1', fullHeight: true },
+    { file: 'alert-dark.png', tab: 'overview', theme: 'dark', query: 'tab=overview&theme=dark&showAlert=1&static=1', fixedHeight: 720, waitAlert: true },
+    { file: 'sessions-dark.png', tab: 'sessions', theme: 'dark', query: 'tab=sessions&theme=dark&hideAlert=1&static=1', fullHeight: true },
+    { file: 'timing-dark.png', tab: 'timing', theme: 'dark', query: 'tab=timing&theme=dark&hideAlert=1&static=1', fullHeight: true },
   ];
 
   for (const s of shots) {
     const outPath = join(OUT_DIR, s.file);
     const url = `http://127.0.0.1:${PORT}/?token=${TOKEN}&${s.query}`;
-    execFileSync(CHROME, [
-      '--headless=new',
-      '--disable-gpu',
-      '--hide-scrollbars',
-      '--force-device-scale-factor=2',
-      `--window-size=${s.size}`,
-      '--virtual-time-budget=3500',
-      `--screenshot=${outPath}`,
-      url,
-    ], { stdio: 'ignore', timeout: 30000 });
+
+    await cdp.call('Emulation.setDeviceMetricsOverride', {
+      width: 960,
+      height: s.fixedHeight || 900,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await cdp.call('Page.navigate', { url: 'about:blank' });
+    await new Promise((r) => setTimeout(r, 40));
+    await cdp.call('Page.navigate', { url });
+
+    let readyOk = false;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const ok = await cdp.evalValue(`(async () => {
+        if (document.readyState !== 'complete') return false;
+        const u = document.querySelector('#updated-at')?.textContent?.trim() || '';
+        if (!u || u === '刷新 -') return false;
+        if (${s.waitAlert ? 'true' : 'false'}) {
+          const bd = document.querySelector('#quota-alert-backdrop');
+          if (!bd || !bd.classList.contains('open')) return false;
+        }
+        await document.fonts.ready;
+        return true;
+      })()`);
+      if (ok) { readyOk = true; break; }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    if (!readyOk) throw new Error(`Timed out waiting for ${s.file} to render`);
+
+    await cdp.evalValue('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => { window.scrollTo(0, 0); r(true); })))');
+
+    let captureHeight = s.fixedHeight || 900;
+    if (s.fullHeight) {
+      captureHeight = await cdp.evalValue(`(() => {
+        const shell = document.querySelector('.shell');
+        const bottom = shell ? shell.getBoundingClientRect().bottom + 14 : 860;
+        return Math.ceil(Math.max(document.documentElement.scrollHeight, bottom, 820));
+      })()`);
+      await cdp.call('Emulation.setDeviceMetricsOverride', {
+        width: 960,
+        height: captureHeight,
+        deviceScaleFactor: 2,
+        mobile: false,
+      });
+      await cdp.evalValue('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => { window.scrollTo(0, 0); r(true); })))');
+    }
+
+    const check = await cdp.evalValue(`(() => {
+      const theme = document.documentElement.getAttribute('data-theme');
+      const panel = document.querySelector('#panel-${s.tab}');
+      const panelOpacity = panel ? getComputedStyle(panel).opacity : '0';
+      const modalOpacity = ${s.waitAlert ? "getComputedStyle(document.querySelector('#quota-alert-dialog')).opacity" : "'1'"};
+      return { theme, panelOpacity, modalOpacity };
+    })()`);
+    if (check.theme !== s.theme || check.panelOpacity !== '1' || check.modalOpacity !== '1') {
+      throw new Error(`Render guard failed for ${s.file}: ${JSON.stringify(check)}`);
+    }
+
+    const shot = await cdp.call('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(outPath, Buffer.from(shot.data, 'base64'));
     const sz = statSync(outPath).size;
-    console.log(`Captured ${s.file} (${Math.round(sz / 1024)} KB)`);
+    console.log(`Captured ${s.file} (960x${captureHeight} @2x, ${Math.round(sz / 1024)} KB)`);
   }
 } finally {
+  cdp?.close();
+  chromeProc?.kill('SIGTERM');
   serverProc.kill('SIGTERM');
   rmSync(tmpAppData, { recursive: true, force: true });
+  rmSync(tmpProfile, { recursive: true, force: true });
 }

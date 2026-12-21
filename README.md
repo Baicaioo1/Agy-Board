@@ -12,7 +12,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p align="center">
-  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.1.1-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.1" /></a>
+  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.1.2-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.2" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D18-32d583?style=flat-square&logo=node.js&logoColor=white&labelColor=0f172a" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/%E5%A4%96%E9%83%A8%E4%BE%9D%E8%B5%96-0-38c9c0?style=flat-square&labelColor=0f172a" alt="0 Runtime Dependencies" />
   <img src="https://img.shields.io/badge/%E5%90%88%E8%A7%84-%E9%9B%B6%E9%A3%8E%E6%8E%A7%20%C2%B7%20%E9%9B%B6CDP-a78bfa?style=flat-square&labelColor=0f172a" alt="Compliant" />
@@ -76,7 +76,7 @@
   <img src="docs/screenshots/quota-dark.png" width="96%" alt="Agy-Borad 官方双模型池额度统计" />
 </p>
 
-- 每 45 秒自动调用官方 `agy usage --json` 同步 **Gemini 模型组** 与 **Claude & GPT 模型组** 的 5 小时与周剩余额度及精确重置倒计时（支持手动点「同步官方额度」）。
+- 按需自适应调用官方 `agy usage --json` 同步 **Gemini 模型组** 与 **Claude & GPT 模型组** 的 5 小时与周剩余额度及精确重置倒计时（面板活跃 60s / 后台编码 3m / 空闲 15m），自动隔离 CLI 更新弹窗与日志堆积，未登录时提供面板内一键登录协助（亦支持手动点「同步官方额度」）。
 - 严格按官方 `[reset_time - window, reset_time]` 周期归集消耗，并自动通过实时扣减斜率 $\Delta\text{cost} / \Delta\text{used}$ 校准 100% 满额 Token 与等价价格，多设备共用账号时自动标注下限参考。
 
 ### 3. 低额度阶梯预警弹窗 — `25% / 20% / 15% / 10% / 5% / 0%`
@@ -168,6 +168,11 @@ node "$env:USERPROFILE\Agy-Borad\install.mjs"
 > 以下记录与顶部徽章、架构图版本号均由 GitHub Actions 在 `plugin.json`、`parser.mjs` 或 `CHANGELOG.md` 变更时自动同步。
 
 <!-- AUTO:RELEASES:START -->
+### v2.1.2 — 2026-12-21
+- **Fix Light-Mode Theme Transition Flash & Active Pill Contrast**: Wrapped `applyTheme()` with a `.theme-switching` transition guard and layout flush so switching dark → light never flashes white-on-white active tabs/segments; sharpened light-mode `--fg-2` / `--fg-muted` tokens and added subtle ring elevation on active `.nav-tab` and `.seg-btn` pills.
+- **Deterministic Unclipped 2x README Screenshots**: Upgraded `scripts/capture-screenshots.mjs` to drive headless Chrome directly over CDP (`static=1`, awaiting rendered DOM/fonts and exact panel `opacity === '1'`, dynamically sizing each shot to full `.shell` height), eliminating the washed-out mid-fade `overview-light.png` and bottom card cutoffs across `overview`, `sessions`, and `timing`.
+- **Docs Sync**: Updated stale `45s` polling references in `README.md`, `docs/README.en.md`, and dark/light architecture SVGs to match adaptive polling.
+
 ### v2.1.1 — 2026-12-21
 - **Fix Windows 15-Minute Terminal Flash (`auto_updater.go`)**: Scoped official `AGY_CLI_DISABLE_AUTO_UPDATE=true` solely to sidecar-spawned `agy` child processes (`usage --json`, `login --status`, `login`), preventing `agy.exe`'s built-in 15-minute background updater from spawning an unhidden Windows Terminal window without touching user shell profiles or `settings.json`.
 - **Eliminate `cli-*.log` Disk Accumulation**: Passes official `--log-file` (`/dev/null` on macOS/Linux; single truncated `agy-quota-poll.log` inside the sidecar data directory on Windows) to background `agy` invocations, with automatic retry fallback for older CLI versions that do not support `--log-file`.
@@ -181,11 +186,6 @@ node "$env:USERPROFILE\Agy-Borad\install.mjs"
 ### v2.0.1 — 2026-12-19
 - **Windows Hot-Update & Installer Runtime Fix**: Added `isHostElectronExe()` guard in `sidecars/monitor/updater.mjs` and `install.mjs` so `sidecar.json` `"command"` keeps `"node"` (or any valid standalone Node path) and never writes `Antigravity.exe` / Electron GUI binaries (which exit immediately without host-injected `ELECTRON_RUN_AS_NODE=1` and cause `exited prematurely before becoming ready`); automatically self-heals corrupted `sidecar.json` entries on update.
 - **No-Node Windows Fallback in `install.ps1`**: Falls back to `$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe` with `ELECTRON_RUN_AS_NODE=1` when standalone `node.exe` is not on `PATH`; `install.mjs` also passes `ELECTRON_RUN_AS_NODE=1` during `--check` module syntax verification.
-
-### v2.0.0 — 2026-12-19
-- **Public Release & Rename**: Renamed repository to public `Baicaioo1/Agy-Borad` (plugin/app display name remains `本地用量看板` / `local-usage-monitor`), with zero-auth public HTTPS hot-update support (`raw.githubusercontent.com` + GitHub REST API) and seamless migration from legacy `local-usage-monitor` installs.
-- **Multi-Layer Frosted-Glass UI Refactor**: Sculpted floating glass header with live status pill and full-width 4-column icon tab bar; moved Overview period selector inside the Overview panel; added ultra-subtle SVG glass grain, recessed glass wells, smooth panel transitions, and cubic-Bezier gradient sparklines.
-- **Illustrated Docs & Auto-Sync Pipeline**: Added 2x fictional demo screenshots (Dark / Light / Quota / Alert / Sessions / Timing), adaptive dark/light architecture SVGs, one-command `install.sh` / `install.ps1` installers, bilingual README (`README.md` + `docs/README.en.md`), and GitHub Actions auto-sync (`scripts/sync-readme.mjs`).
 
 查看完整更新历史 → [CHANGELOG.md](./CHANGELOG.md)
 <!-- AUTO:RELEASES:END -->

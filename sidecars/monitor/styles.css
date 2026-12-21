@@ -67,8 +67,8 @@
   --specular: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 0 0 1px rgba(15, 23, 42, 0.06);
   --shadow: 0 14px 34px -16px rgba(15, 23, 42, 0.17), 0 2px 6px rgba(15, 23, 42, 0.05);
   --fg: #111318;
-  --fg-2: #3b4257;
-  --fg-muted: #58617a;
+  --fg-2: #334155;
+  --fg-muted: #4f5b73;
   --accent: #234dc4;
   --accent-hover: #1c3fa6;
   --accent-soft: rgba(43, 92, 224, 0.13);
@@ -407,6 +407,11 @@ body::after {
   background: var(--control-active);
   color: var(--fg);
   font-weight: 600;
+}
+
+:root[data-theme="light"] .nav-tab.active,
+:root[data-theme="light"] .seg-btn.active {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.08);
 }
 
 .btn {
@@ -1074,6 +1079,19 @@ body::after {
     transition: none !important;
     animation: none !important;
   }
+}
+
+:root.theme-switching *,
+:root.theme-switching *::before,
+:root.theme-switching *::after {
+  transition: none !important;
+}
+
+:root[data-static="1"] *,
+:root[data-static="1"] *::before,
+:root[data-static="1"] *::after {
+  animation: none !important;
+  transition: none !important;
 }
 
 /* Legends */

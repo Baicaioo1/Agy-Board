@@ -451,6 +451,45 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
         }
       }
 
+      // Syntax-check staged JS/MJS files before overwriting any live sidecar file.
+      const syntaxFiles = [
+        'install.mjs',
+        'sidecars/monitor/main.mjs',
+        'sidecars/monitor/parser.mjs',
+        'sidecars/monitor/updater.mjs',
+        'sidecars/monitor/app.js',
+      ];
+      const stageDir = mkdtempSync(join(tmpdir(), 'lum-syntax-'));
+      try {
+        for (const rel of syntaxFiles) {
+          const buf = fetched.files.get(rel);
+          if (!buf) continue;
+          const tmpFile = join(stageDir, ...rel.split('/'));
+          mkdirSync(dirname(tmpFile), { recursive: true });
+          writeFileSync(tmpFile, buf);
+          const checkRes = await new Promise((resolvePromise) => {
+            execFile(process.execPath, ['--check', tmpFile], {
+              env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+              encoding: 'utf8',
+              timeout: 5000,
+              windowsHide: true,
+            }, (err, _stdout, stderr) => {
+              resolvePromise({ ok: !err, err: (stderr || err?.message || '').trim() });
+            });
+          });
+          if (!checkRes.ok) {
+            return {
+              ...status,
+              ok: false,
+              updated: false,
+              error: `远端脚本语法校验失败 (${rel})，已取消更新：${checkRes.err.slice(0, 120)}`,
+            };
+          }
+        }
+      } finally {
+        try { rmSync(stageDir, { recursive: true, force: true }); } catch {}
+      }
+
       // Preserve working Node.js command; never write Antigravity/Electron GUI binary
       // (without ELECTRON_RUN_AS_NODE=1 injected by the host it launches GUI & exits immediately).
       let existingCmd = '';

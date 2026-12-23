@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-check:
+    name: Node.js Syntax Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify JS/MJS syntax
+        run: |
+          node --check install.mjs
+          node --check scripts/sync-readme.mjs
+          node --check sidecars/monitor/main.mjs
+          node --check sidecars/monitor/parser.mjs
+          node --check sidecars/monitor/updater.mjs
+          node --check sidecars/monitor/app.js

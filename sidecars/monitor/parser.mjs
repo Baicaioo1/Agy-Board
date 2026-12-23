@@ -2188,7 +2188,7 @@ export function createOfficialQuotaMonitor({
       launchRes = await execSubprocessAsync('powershell.exe', [
         '-NoProfile',
         '-Command',
-        `Start-Process powershell.exe -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-EncodedCommand','${encoded}'`,
+        `Start-Process powershell.exe -ArgumentList '-NoExit','-EncodedCommand','${encoded}'`,
       ], { timeoutMs: 6000 });
     } else {
       const bashCmd = action === 'install'

@@ -28,3 +28,6 @@ jobs:
           node --check sidecars/monitor/parser.mjs
           node --check sidecars/monitor/updater.mjs
           node --check sidecars/monitor/app.js
+
+      - name: Run unit tests
+        run: node --test test/monitor.test.mjs

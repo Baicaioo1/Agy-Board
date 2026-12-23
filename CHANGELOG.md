@@ -1,6 +1,10 @@
 # Changelog
 
-All notable changes to **Agy-Borad** (`local-usage-monitor` / **本地用量看板**) are documented in this file.
+All notable changes to **Agy-Board** (`local-usage-monitor` / **本地用量看板**) are documented in this file.
+
+## v2.1.3 — 2026-12-24
+- **Fix Repository & Project Name Spelling**: Renamed GitHub repository and all branding/installer/doc references from `Agy-Borad` to `Agy-Board` (`Baicaioo1/Agy-Board`; in-app Antigravity plugin/sidecar name remains **本地用量看板** / `local-usage-monitor`).
+- **Seamless Legacy Hot-Update Migration**: Added `baicaioo1/agy-borad` to `LEGACY_REPOS` in `sidecars/monitor/updater.mjs` and `install.mjs`, and preserved `AGY_BORAD_REPO_URL` / `AGY_BORAD_DIR` env fallbacks in `install.sh` and `install.ps1` so existing machines migrate cleanly on next one-click update.
 
 ## v2.1.2 — 2026-12-21
 - **Fix Light-Mode Theme Transition Flash & Active Pill Contrast**: Wrapped `applyTheme()` with a `.theme-switching` transition guard and layout flush so switching dark → light never flashes white-on-white active tabs/segments; sharpened light-mode `--fg-2` / `--fg-muted` tokens and added subtle ring elevation on active `.nav-tab` and `.seg-btn` pills.

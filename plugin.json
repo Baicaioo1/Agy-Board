@@ -1,8 +1,8 @@
 {
   "name": "local-usage-monitor",
   "displayName": "本地用量看板",
-  "version": "2.1.2",
-  "description": "Agy-Borad（本地用量看板）：100% 官方合规的 Google Antigravity 烟熏毛玻璃用量、官方实时额度与耗时错误侧边栏插件，支持 macOS / Windows / Linux。",
+  "version": "2.1.3",
+  "description": "Agy-Board（本地用量看板）：100% 官方合规的 Google Antigravity 烟熏毛玻璃用量、官方实时额度与耗时错误侧边栏插件，支持 macOS / Windows / Linux。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "打开本地用量看板查看当前会话上下文消耗",

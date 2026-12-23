@@ -271,8 +271,8 @@ function createCdpClient(wsUrl) {
   return { ready, call, evalValue, close };
 }
 
-const tmpAppData = mkdtempSync(join(tmpdir(), 'agy-borad-demo-'));
-const tmpProfile = mkdtempSync(join(tmpdir(), 'agy-borad-chrome-'));
+const tmpAppData = mkdtempSync(join(tmpdir(), 'agy-board-demo-'));
+const tmpProfile = mkdtempSync(join(tmpdir(), 'agy-board-chrome-'));
 mkdirSync(OUT_DIR, { recursive: true });
 createFictionalAppData(tmpAppData);
 

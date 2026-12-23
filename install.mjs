@@ -13,7 +13,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PLUGIN_NAME = 'local-usage-monitor';
-const DEFAULT_REPO = 'Baicaioo1/Agy-Borad';
+const DEFAULT_REPO = 'Baicaioo1/Agy-Board';
+const LEGACY_REPOS = new Set(['baicaioo1/local-usage-monitor', 'baicaioo1/agy-borad']);
 const DEFAULT_BRANCH = 'main';
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 const DEST_DIR = join(homedir(), '.gemini', 'config', 'plugins', PLUGIN_NAME);
@@ -103,7 +104,7 @@ if (existsSync(join(SRC_DIR, '.git'))) {
 }
 
 writeFileSync(META_JSON, JSON.stringify({
-  repo: (existingMeta.repo && existingMeta.repo.toLowerCase() !== 'baicaioo1/local-usage-monitor') ? existingMeta.repo : DEFAULT_REPO,
+  repo: (existingMeta.repo && !LEGACY_REPOS.has(existingMeta.repo.toLowerCase())) ? existingMeta.repo : DEFAULT_REPO,
   branch: existingMeta.branch || DEFAULT_BRANCH,
   installedCommit: commitSha,
   repoRoot,

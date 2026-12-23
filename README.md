@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="84" height="84" alt="Agy-Borad Logo" />
+<img src="assets/logo.svg" width="84" height="84" alt="Agy-Board Logo" />
 
-# Agy-Borad
+# Agy-Board
 
 **本地用量看板 · 100% 合规的 Google Antigravity 烟熏毛玻璃用量与官方额度侧边栏**
 
@@ -12,7 +12,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p align="center">
-  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.1.2-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.2" /></a>
+  <a href="https://github.com/Baicaioo1/Agy-Board/releases"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.1.3-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.3" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D18-32d583?style=flat-square&logo=node.js&logoColor=white&labelColor=0f172a" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/%E5%A4%96%E9%83%A8%E4%BE%9D%E8%B5%96-0-38c9c0?style=flat-square&labelColor=0f172a" alt="0 Runtime Dependencies" />
   <img src="https://img.shields.io/badge/%E5%90%88%E8%A7%84-%E9%9B%B6%E9%A3%8E%E6%8E%A7%20%C2%B7%20%E9%9B%B6CDP-a78bfa?style=flat-square&labelColor=0f172a" alt="Compliant" />
@@ -26,16 +26,16 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/overview-light.png" />
-  <img src="docs/screenshots/overview-dark.png" width="100%" alt="Agy-Borad 本地用量看板 概览界面预览（深浅自适应）" />
+  <img src="docs/screenshots/overview-dark.png" width="100%" alt="Agy-Board 本地用量看板 概览界面预览（深浅自适应）" />
 </picture>
 
-<sub>以上预览均由离线演示脚本基于虚构工程会话自动渲染，不包含任何真实用户数据或个人路径。仓库名为 <code>Agy-Borad</code>，Antigravity 客户端内插件与侧边栏名称保持 <strong>本地用量看板</strong>（<code>local-usage-monitor</code>）。</sub>
+<sub>以上预览均由离线演示脚本基于虚构工程会话自动渲染，不包含任何真实用户数据或个人路径。仓库名为 <code>Agy-Board</code>，Antigravity 客户端内插件与侧边栏名称保持 <strong>本地用量看板</strong>（<code>local-usage-monitor</code>）。</sub>
 
 </div>
 
 <br />
 
-> 无需 CDP 注入、无需魔改客户端、无需抓取未公开内部 RPC，也不读取任何钥匙串或 OAuth 凭据。**Agy-Borad** 基于官方 `sidecar_sdk` 与公开 CLI `agy usage --json` 构建，以多层烟熏毛玻璃质感实时呈现本地 Token 消耗、官方 5h / 周额度、会话上下文与耗时错误分布。
+> 无需 CDP 注入、无需魔改客户端、无需抓取未公开内部 RPC，也不读取任何钥匙串或 OAuth 凭据。**Agy-Board** 基于官方 `sidecar_sdk` 与公开 CLI `agy usage --json` 构建，以多层烟熏毛玻璃质感实时呈现本地 Token 消耗、官方 5h / 周额度、会话上下文与耗时错误分布。
 
 | 外部依赖 | 客户端侵入 / 风控 | 实测斜率校准 | 支持平台 |
 | :---: | :---: | :---: | :---: |
@@ -49,11 +49,11 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
-  <img src="docs/assets/architecture-dark.svg" width="100%" alt="Agy-Borad 零侵入合规架构图" />
+  <img src="docs/assets/architecture-dark.svg" width="100%" alt="Agy-Board 零侵入合规架构图" />
 </picture>
 </div>
 
-| 维度 | Agy-Borad（本地用量看板） | CDP 注入 / 内部 RPC 抓包工具 |
+| 维度 | Agy-Board（本地用量看板） | CDP 注入 / 内部 RPC 抓包工具 |
 | :--- | :---: | :---: |
 | `--remote-debugging-port` / CDP 注入 | **不需要（0）** | 通常开启调试端口并注入 JS |
 | 修改 `app.asar` / 客户端文件 | **不需要（0）** | 可能修改宿主资源 |
@@ -73,7 +73,7 @@
 
 ### 2. 额度统计 — 官方双模型池实时同步 + 实测扣减斜率校准
 <p align="center">
-  <img src="docs/screenshots/quota-dark.png" width="96%" alt="Agy-Borad 官方双模型池额度统计" />
+  <img src="docs/screenshots/quota-dark.png" width="96%" alt="Agy-Board 官方双模型池额度统计" />
 </p>
 
 - 按需自适应调用官方 `agy usage --json` 同步 **Gemini 模型组** 与 **Claude & GPT 模型组** 的 5 小时与周剩余额度及精确重置倒计时（面板活跃 60s / 后台编码 3m / 空闲 15m），自动隔离 CLI 更新弹窗与日志堆积，未登录时提供面板内一键登录协助（亦支持手动点「同步官方额度」）。
@@ -81,7 +81,7 @@
 
 ### 3. 低额度阶梯预警弹窗 — `25% / 20% / 15% / 10% / 5% / 0%`
 <p align="center">
-  <img src="docs/screenshots/alert-dark.png" width="88%" alt="Agy-Borad 低额度预警弹窗" />
+  <img src="docs/screenshots/alert-dark.png" width="88%" alt="Agy-Board 低额度预警弹窗" />
 </p>
 
 - 启动 Antigravity 时自动检测当前官方剩余额度，低于 **25%** 即以丝滑磨砂动画弹窗提醒；每跨过下一档（**20% / 15% / 10% / 5%**）再次提醒，降至 **0%** 显示红警「已耗尽」，点击「查看额度详情」直达对应模型池。
@@ -89,8 +89,8 @@
 ### 4. 会话排行 & 耗时与错误 — 上下文曲线与精确到秒排错日志
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/sessions-dark.png" alt="Agy-Borad 会话排行与上下文曲线" /></td>
-    <td width="50%"><img src="docs/screenshots/timing-dark.png" alt="Agy-Borad 耗时与错误分析" /></td>
+    <td width="50%"><img src="docs/screenshots/sessions-dark.png" alt="Agy-Board 会话排行与上下文曲线" /></td>
+    <td width="50%"><img src="docs/screenshots/timing-dark.png" alt="Agy-Board 耗时与错误分析" /></td>
   </tr>
   <tr>
     <td align="center"><sub><strong>会话排行</strong>：解码官方中文标题、支持搜索排序与上下文曲线联动</sub></td>
@@ -108,12 +108,12 @@
 
 **macOS / Linux：**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Baicaioo1/Agy-Borad/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Baicaioo1/Agy-Board/main/install.sh | sh
 ```
 
 **Windows（PowerShell）：**
 ```powershell
-irm https://raw.githubusercontent.com/Baicaioo1/Agy-Borad/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Baicaioo1/Agy-Board/main/install.ps1 | iex
 ```
 
 <details>
@@ -121,20 +121,20 @@ irm https://raw.githubusercontent.com/Baicaioo1/Agy-Borad/main/install.ps1 | iex
 
 #### 手动克隆
 ```bash
-git clone --depth 1 https://github.com/Baicaioo1/Agy-Borad.git ~/Agy-Borad
-node ~/Agy-Borad/install.mjs
+git clone --depth 1 https://github.com/Baicaioo1/Agy-Board.git ~/Agy-Board
+node ~/Agy-Board/install.mjs
 ```
 
 #### Windows 手动克隆
 ```powershell
-git clone --depth 1 https://github.com/Baicaioo1/Agy-Borad.git "$env:USERPROFILE\Agy-Borad"
-node "$env:USERPROFILE\Agy-Borad\install.mjs"
+git clone --depth 1 https://github.com/Baicaioo1/Agy-Board.git "$env:USERPROFILE\Agy-Board"
+node "$env:USERPROFILE\Agy-Board\install.mjs"
 ```
 
 #### 面板内一键热更新（零命令行）
 安装完成后，以后有新版本时只需点击看板右上角 **「热更新」** 按钮：
 - 公开仓库自动走零鉴权 HTTPS 拉取（无需配置 `gh` 或 Git 凭据，亦兼容本地 `git pull` / `gh api`）；
-- 自动识别并无缝迁移旧仓库名 `local-usage-monitor`；
+- 自动识别并无缝迁移旧仓库名 `local-usage-monitor` 与 `Agy-Borad`；
 - Windows 端自动保持 `"command": "node"` 并内置 `sidecar_sdk` 动态兜底加载器与 `install.mjs` 启动诊断输出。
 
 安装后打开或重启 Antigravity，在 **Customizations → Installed** 确认 **「本地用量看板」** 已开启即可使用。
@@ -168,6 +168,10 @@ node "$env:USERPROFILE\Agy-Borad\install.mjs"
 > 以下记录与顶部徽章、架构图版本号均由 GitHub Actions 在 `plugin.json`、`parser.mjs` 或 `CHANGELOG.md` 变更时自动同步。
 
 <!-- AUTO:RELEASES:START -->
+### v2.1.3 — 2026-12-24
+- **Fix Repository & Project Name Spelling**: Renamed GitHub repository and all branding/installer/doc references from `Agy-Borad` to `Agy-Board` (`Baicaioo1/Agy-Board`; in-app Antigravity plugin/sidecar name remains **本地用量看板** / `local-usage-monitor`).
+- **Seamless Legacy Hot-Update Migration**: Added `baicaioo1/agy-borad` to `LEGACY_REPOS` in `sidecars/monitor/updater.mjs` and `install.mjs`, and preserved `AGY_BORAD_REPO_URL` / `AGY_BORAD_DIR` env fallbacks in `install.sh` and `install.ps1` so existing machines migrate cleanly on next one-click update.
+
 ### v2.1.2 — 2026-12-21
 - **Fix Light-Mode Theme Transition Flash & Active Pill Contrast**: Wrapped `applyTheme()` with a `.theme-switching` transition guard and layout flush so switching dark → light never flashes white-on-white active tabs/segments; sharpened light-mode `--fg-2` / `--fg-muted` tokens and added subtle ring elevation on active `.nav-tab` and `.seg-btn` pills.
 - **Deterministic Unclipped 2x README Screenshots**: Upgraded `scripts/capture-screenshots.mjs` to drive headless Chrome directly over CDP (`static=1`, awaiting rendered DOM/fonts and exact panel `opacity === '1'`, dynamically sizing each shot to full `.shell` height), eliminating the washed-out mid-fade `overview-light.png` and bottom card cutoffs across `overview`, `sessions`, and `timing`.
@@ -182,10 +186,6 @@ node "$env:USERPROFILE\Agy-Borad\install.mjs"
 - **In-Panel `agy` CLI Login & Install Assistant**: Added a contextual frosted-glass assist card and header action button in the **额度统计** tab whenever `agy` CLI is not installed or not signed in — supports one-click browser login (`agy login`), visible native Terminal / PowerShell launch for install or SSO login (Windows uses UTF-16LE `-EncodedCommand`, macOS uses Terminal.app, Linux detects installed terminal emulators), one-click command copy, clickable authorization URL fallback, and automatic status polling. Automatically stays hidden once signed in.
 - **Accurate Auth State Detection (`agy login --status`)**: Distinguishes `not_installed`, `not_logged_in`, and transient read errors via official `agy login --status`, exposing `/api/quota/auth-status`, `/api/quota/login`, and `/api/quota/open-terminal`.
 - **Windows Default `agy.exe` Discovery Fix**: Prepended `%LOCALAPPDATA%\agy\bin\agy.exe` (official Windows installer path) to `agyCandidates()` so freshly installed `agy` CLI is detected immediately without restarting Antigravity.
-
-### v2.0.1 — 2026-12-19
-- **Windows Hot-Update & Installer Runtime Fix**: Added `isHostElectronExe()` guard in `sidecars/monitor/updater.mjs` and `install.mjs` so `sidecar.json` `"command"` keeps `"node"` (or any valid standalone Node path) and never writes `Antigravity.exe` / Electron GUI binaries (which exit immediately without host-injected `ELECTRON_RUN_AS_NODE=1` and cause `exited prematurely before becoming ready`); automatically self-heals corrupted `sidecar.json` entries on update.
-- **No-Node Windows Fallback in `install.ps1`**: Falls back to `$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe` with `ELECTRON_RUN_AS_NODE=1` when standalone `node.exe` is not on `PATH`; `install.mjs` also passes `ELECTRON_RUN_AS_NODE=1` during `--check` module syntax verification.
 
 查看完整更新历史 → [CHANGELOG.md](./CHANGELOG.md)
 <!-- AUTO:RELEASES:END -->

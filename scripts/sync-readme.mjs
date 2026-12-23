@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 const CHECK_ONLY = process.argv.includes('--check');
-const REPO = 'Baicaioo1/Agy-Borad';
+const REPO = 'Baicaioo1/Agy-Board';
 
 const pkg = JSON.parse(readFileSync(join(ROOT, 'plugin.json'), 'utf8'));
 const version = String(pkg.version || '2.0.0').trim();

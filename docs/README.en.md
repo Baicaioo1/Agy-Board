@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="../assets/logo.svg" width="84" height="84" alt="Agy-Borad Logo" />
+<img src="../assets/logo.svg" width="84" height="84" alt="Agy-Board Logo" />
 
-# Agy-Borad
+# Agy-Board
 
 **Local Usage Monitor · 100% Policy-Compliant Frosted-Glass Usage & Official Quota Sidebar for Google Antigravity**
 
@@ -12,7 +12,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p align="center">
-  <a href="https://github.com/Baicaioo1/Agy-Borad/releases"><img src="https://img.shields.io/badge/version-v2.1.2-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.2" /></a>
+  <a href="https://github.com/Baicaioo1/Agy-Board/releases"><img src="https://img.shields.io/badge/version-v2.1.3-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.3" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D18-32d583?style=flat-square&logo=node.js&logoColor=white&labelColor=0f172a" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/runtime%20deps-0-38c9c0?style=flat-square&labelColor=0f172a" alt="0 Runtime Dependencies" />
   <img src="https://img.shields.io/badge/policy-Zero%20CDP%20·%20Read--Only-a78bfa?style=flat-square&labelColor=0f172a" alt="Compliant" />
@@ -26,16 +26,16 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./screenshots/overview-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="./screenshots/overview-light.png" />
-  <img src="./screenshots/overview-dark.png" width="100%" alt="Agy-Borad Overview preview (adaptive dark/light)" />
+  <img src="./screenshots/overview-dark.png" width="100%" alt="Agy-Board Overview preview (adaptive dark/light)" />
 </picture>
 
-<sub>All screenshots are rendered offline from fictional demo sessions with zero personal paths or private conversations. GitHub repo name is <code>Agy-Borad</code>; the in-app Antigravity plugin remains <strong>本地用量看板</strong> (<code>local-usage-monitor</code>).</sub>
+<sub>All screenshots are rendered offline from fictional demo sessions with zero personal paths or private conversations. GitHub repo name is <code>Agy-Board</code>; the in-app Antigravity plugin remains <strong>本地用量看板</strong> (<code>local-usage-monitor</code>).</sub>
 
 </div>
 
 <br />
 
-> No CDP injection, no binary patching, no undocumented internal RPC probing, and no Keychain/OAuth token access. **Agy-Borad** runs purely on Antigravity's official `sidecar_sdk` and documented `agy usage --json` CLI, presenting local token usage, official 5-hour / weekly quotas, session context curves, and timing/error diagnostics inside a multi-layer frosted-glass sidebar.
+> No CDP injection, no binary patching, no undocumented internal RPC probing, and no Keychain/OAuth token access. **Agy-Board** runs purely on Antigravity's official `sidecar_sdk` and documented `agy usage --json` CLI, presenting local token usage, official 5-hour / weekly quotas, session context curves, and timing/error diagnostics inside a multi-layer frosted-glass sidebar.
 
 | Runtime Deps | Client Intrusion | Slope Calibration | Platforms |
 | :---: | :---: | :---: | :---: |
@@ -49,7 +49,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/architecture-light.svg" />
-  <img src="./assets/architecture-dark.svg" width="100%" alt="Agy-Borad zero-intrusion architecture diagram" />
+  <img src="./assets/architecture-dark.svg" width="100%" alt="Agy-Board zero-intrusion architecture diagram" />
 </picture>
 </div>
 
@@ -80,15 +80,15 @@ Requires **Node.js ≥ 18** and **Git** (plus authenticated `agy` CLI for automa
 
 **macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Baicaioo1/Agy-Borad/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Baicaioo1/Agy-Board/main/install.sh | sh
 ```
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/Baicaioo1/Agy-Borad/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Baicaioo1/Agy-Board/main/install.ps1 | iex
 ```
 
-One-click in-panel **Hot Update** pulls directly over zero-auth public HTTPS (`raw.githubusercontent.com` + GitHub REST API), falls back to local git / `gh api`, and automatically migrates legacy `local-usage-monitor` repo metadata.
+One-click in-panel **Hot Update** pulls directly over zero-auth public HTTPS (`raw.githubusercontent.com` + GitHub REST API), falls back to local git / `gh api`, and automatically migrates legacy `local-usage-monitor` and `Agy-Borad` repo metadata.
 
 ---
 
@@ -118,6 +118,10 @@ One-click in-panel **Hot Update** pulls directly over zero-auth public HTTPS (`r
 > Auto-synced from `CHANGELOG.md` via GitHub Actions.
 
 <!-- AUTO:RELEASES:START -->
+### v2.1.3 — 2026-12-24
+- **Fix Repository & Project Name Spelling**: Renamed GitHub repository and all branding/installer/doc references from `Agy-Borad` to `Agy-Board` (`Baicaioo1/Agy-Board`; in-app Antigravity plugin/sidecar name remains **本地用量看板** / `local-usage-monitor`).
+- **Seamless Legacy Hot-Update Migration**: Added `baicaioo1/agy-borad` to `LEGACY_REPOS` in `sidecars/monitor/updater.mjs` and `install.mjs`, and preserved `AGY_BORAD_REPO_URL` / `AGY_BORAD_DIR` env fallbacks in `install.sh` and `install.ps1` so existing machines migrate cleanly on next one-click update.
+
 ### v2.1.2 — 2026-12-21
 - **Fix Light-Mode Theme Transition Flash & Active Pill Contrast**: Wrapped `applyTheme()` with a `.theme-switching` transition guard and layout flush so switching dark → light never flashes white-on-white active tabs/segments; sharpened light-mode `--fg-2` / `--fg-muted` tokens and added subtle ring elevation on active `.nav-tab` and `.seg-btn` pills.
 - **Deterministic Unclipped 2x README Screenshots**: Upgraded `scripts/capture-screenshots.mjs` to drive headless Chrome directly over CDP (`static=1`, awaiting rendered DOM/fonts and exact panel `opacity === '1'`, dynamically sizing each shot to full `.shell` height), eliminating the washed-out mid-fade `overview-light.png` and bottom card cutoffs across `overview`, `sessions`, and `timing`.
@@ -132,10 +136,6 @@ One-click in-panel **Hot Update** pulls directly over zero-auth public HTTPS (`r
 - **In-Panel `agy` CLI Login & Install Assistant**: Added a contextual frosted-glass assist card and header action button in the **额度统计** tab whenever `agy` CLI is not installed or not signed in — supports one-click browser login (`agy login`), visible native Terminal / PowerShell launch for install or SSO login (Windows uses UTF-16LE `-EncodedCommand`, macOS uses Terminal.app, Linux detects installed terminal emulators), one-click command copy, clickable authorization URL fallback, and automatic status polling. Automatically stays hidden once signed in.
 - **Accurate Auth State Detection (`agy login --status`)**: Distinguishes `not_installed`, `not_logged_in`, and transient read errors via official `agy login --status`, exposing `/api/quota/auth-status`, `/api/quota/login`, and `/api/quota/open-terminal`.
 - **Windows Default `agy.exe` Discovery Fix**: Prepended `%LOCALAPPDATA%\agy\bin\agy.exe` (official Windows installer path) to `agyCandidates()` so freshly installed `agy` CLI is detected immediately without restarting Antigravity.
-
-### v2.0.1 — 2026-12-19
-- **Windows Hot-Update & Installer Runtime Fix**: Added `isHostElectronExe()` guard in `sidecars/monitor/updater.mjs` and `install.mjs` so `sidecar.json` `"command"` keeps `"node"` (or any valid standalone Node path) and never writes `Antigravity.exe` / Electron GUI binaries (which exit immediately without host-injected `ELECTRON_RUN_AS_NODE=1` and cause `exited prematurely before becoming ready`); automatically self-heals corrupted `sidecar.json` entries on update.
-- **No-Node Windows Fallback in `install.ps1`**: Falls back to `$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe` with `ELECTRON_RUN_AS_NODE=1` when standalone `node.exe` is not on `PATH`; `install.mjs` also passes `ELECTRON_RUN_AS_NODE=1` during `--check` module syntax verification.
 
 Full history → [CHANGELOG.md](../CHANGELOG.md)
 <!-- AUTO:RELEASES:END -->

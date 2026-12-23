@@ -1526,7 +1526,7 @@
     evaluateQuotaAlerts(data);
 
     if (data.pluginMeta) {
-      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.1.2';
+      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.1.3';
       const sha = data.pluginMeta.installedShort ? ` (${data.pluginMeta.installedShort})` : '';
       $('plugin-ver').textContent = `${ver}${sha}`;
     }

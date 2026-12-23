@@ -2182,8 +2182,8 @@ export function createOfficialQuotaMonitor({
       ], { timeoutMs: 6000 });
     } else if (process.platform === 'win32') {
       const psScript = action === 'install'
-        ? 'Write-Host "[Agy-Borad] 正在安装官方 agy CLI..." -ForegroundColor Cyan; irm https://antigravity.google/cli/install.ps1 | iex; $env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; Write-Host "[Agy-Borad] 正在启动官方 agy login..." -ForegroundColor Cyan; agy login; agy usage'
-        : '$env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; Write-Host "[Agy-Borad] 正在启动官方 agy login..." -ForegroundColor Cyan; agy login; agy usage';
+        ? 'Write-Host "[Agy-Board] 正在安装官方 agy CLI..." -ForegroundColor Cyan; irm https://antigravity.google/cli/install.ps1 | iex; $env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; Write-Host "[Agy-Board] 正在启动官方 agy login..." -ForegroundColor Cyan; agy login; agy usage'
+        : '$env:Path = "$env:LOCALAPPDATA\\agy\\bin;$env:USERPROFILE\\.local\\bin;$env:Path"; Write-Host "[Agy-Board] 正在启动官方 agy login..." -ForegroundColor Cyan; agy login; agy usage';
       const encoded = buildWindowsEncodedCommand(psScript);
       launchRes = await execSubprocessAsync('powershell.exe', [
         '-NoProfile',

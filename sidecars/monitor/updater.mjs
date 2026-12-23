@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const PLUGIN_DIR = resolve(__dirname, '..', '..');
 export const META_PATH = join(PLUGIN_DIR, 'install_meta.json');
-export const DEFAULT_REPO = 'Baicaioo1/Agy-Borad';
-const LEGACY_REPOS = new Set(['baicaioo1/local-usage-monitor']);
+export const DEFAULT_REPO = 'Baicaioo1/Agy-Board';
+const LEGACY_REPOS = new Set(['baicaioo1/local-usage-monitor', 'baicaioo1/agy-borad']);
 export const DEFAULT_BRANCH = 'main';
 
 const SHA_RE = /^[0-9a-f]{40}$/i;
@@ -213,11 +213,11 @@ export async function checkRemoteHead(meta = readInstallMeta()) {
     }
   }
 
-  // 2. Public GitHub REST API (zero auth required for public repos like Agy-Borad)
+  // 2. Public GitHub REST API (zero auth required for public repos like Agy-Board)
   try {
     const res = await fetch(`https://api.github.com/repos/${repo}/commits/${branch}`, {
       headers: {
-        'User-Agent': 'Agy-Borad-local-usage-monitor',
+        'User-Agent': 'Agy-Board-local-usage-monitor',
         Accept: 'application/vnd.github.v3+json',
       },
       signal: AbortSignal.timeout(8000),
@@ -307,7 +307,7 @@ async function fetchFilesViaRawHttps(repo, targetSha) {
     const results = await Promise.all(UPDATABLE_FILES.map(async (rel) => {
       const url = `https://raw.githubusercontent.com/${repo}/${targetSha}/${rel}`;
       const res = await fetch(url, {
-        headers: { 'User-Agent': 'Agy-Borad-local-usage-monitor' },
+        headers: { 'User-Agent': 'Agy-Board-local-usage-monitor' },
         signal: AbortSignal.timeout(10000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status} for ${rel}`);

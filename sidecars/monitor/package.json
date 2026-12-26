@@ -1,6 +1,6 @@
 {
   "name": "local-usage-monitor",
-  "version": "2.1.3",
+  "version": "2.1.4",
   "type": "module",
   "description": "Compliant read-only local usage and context monitor sidecar for Antigravity"
 }

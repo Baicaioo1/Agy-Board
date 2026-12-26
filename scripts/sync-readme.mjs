@@ -17,7 +17,9 @@ const ROOT = resolve(__dirname, '..');
 const CHECK_ONLY = process.argv.includes('--check');
 const REPO = 'Baicaioo1/Agy-Board';
 
-const pkg = JSON.parse(readFileSync(join(ROOT, 'plugin.json'), 'utf8'));
+const readUtf8 = (p) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+
+const pkg = JSON.parse(readUtf8(join(ROOT, 'plugin.json')));
 const version = String(pkg.version || '2.0.0').trim();
 const parserMod = await import(pathToFileURL(join(ROOT, 'sidecars', 'monitor', 'parser.mjs')).href);
 const pricingRules = Array.isArray(parserMod.MODEL_PRICING_USD_PER_M) ? parserMod.MODEL_PRICING_USD_PER_M : [];
@@ -77,7 +79,7 @@ function buildPricingTable(lang) {
 function buildRecentReleases(lang) {
   const clPath = join(ROOT, 'CHANGELOG.md');
   if (!existsSync(clPath)) return '';
-  const md = readFileSync(clPath, 'utf8');
+  const md = readUtf8(clPath);
   const sections = [];
   const rawParts = md.split(/^##\s+/m).slice(1);
   for (const part of rawParts.slice(0, 4)) {
@@ -101,7 +103,7 @@ let outOfSync = false;
 
 for (const t of targets) {
   if (!existsSync(t.path)) continue;
-  const orig = readFileSync(t.path, 'utf8');
+  const orig = readUtf8(t.path);
   let next = orig;
   next = replaceBlock(next, 'BADGES', buildBadges(t.lang));
   next = replaceBlock(next, 'PRICING', buildPricingTable(t.lang));
@@ -120,7 +122,7 @@ for (const t of targets) {
 for (const svgRel of ['docs/assets/architecture-dark.svg', 'docs/assets/architecture-light.svg']) {
   const svgPath = join(ROOT, ...svgRel.split('/'));
   if (!existsSync(svgPath)) continue;
-  const orig = readFileSync(svgPath, 'utf8');
+  const orig = readUtf8(svgPath);
   const next = orig.replace(/(id="arch-ver"[^>]*>)v[^<]+(<\/text>)/, `$1v${version}$2`);
   if (next !== orig) {
     if (CHECK_ONLY) {
@@ -136,7 +138,7 @@ for (const svgRel of ['docs/assets/architecture-dark.svg', 'docs/assets/architec
 // Keep sidecars/monitor/package.json and fallback version strings in sync with plugin.json.
 const sidecarPkgPath = join(ROOT, 'sidecars', 'monitor', 'package.json');
 if (existsSync(sidecarPkgPath)) {
-  const orig = readFileSync(sidecarPkgPath, 'utf8');
+  const orig = readUtf8(sidecarPkgPath);
   const parsed = JSON.parse(orig);
   if (parsed.version !== version) {
     parsed.version = version;
@@ -157,7 +159,7 @@ for (const [rel, re, repl] of [
 ]) {
   const p = join(ROOT, ...rel.split('/'));
   if (!existsSync(p)) continue;
-  const orig = readFileSync(p, 'utf8');
+  const orig = readUtf8(p);
   if (!re.test(orig)) continue;
   const next = orig.replace(re, repl);
   if (next !== orig) {

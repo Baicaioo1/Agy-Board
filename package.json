@@ -1,6 +1,6 @@
 {
   "name": "agy-board",
-  "version": "2.1.3",
+  "version": "2.1.4",
   "private": true,
   "type": "module",
   "description": "Agy-Board — zero-dependency local usage & quota monitor sidecar for Antigravity",

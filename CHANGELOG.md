@@ -2,6 +2,11 @@
 
 All notable changes to **Agy-Board** (`local-usage-monitor` / **本地用量看板**) are documented in this file.
 
+## v2.1.4 — 2026-12-27
+- **Incremental Transcript Parser & Atomic Updater Rollback**: Replaced full-file transcript reads (removing the 64 MB cap) with 64 KiB streaming incremental parsing, `ino`/truncation reset, and fast pre-filtering; added reverse-order rollback on updater write failures, `main`-branch/clean-tree checks in `fetchFilesViaLocalRepo`, and parallel raw HTTPS downloads before `gh` fallback.
+- **Security, Stability & DST Fixes**: Added write-token guards on `/api/update/apply`, `/api/quota/login`, and `/api/quota/open-terminal`; fixed local-calendar DST heatmap continuity, UTF-16 surrogate-pair `.pbtxt` unescaping, epoch-0/NaN pricing guards, fail-fast `EADDRINUSE` exit, and UI fetch/tab-render races.
+- **Tests, Dev Preview & Windows CI Fix**: Added root `package.json`, `scripts/dev-preview.mjs` (`--smoke`), 3-OS CI matrix (13 tests normal + `TZ=America/Los_Angeles`), and CRLF normalization in `scripts/sync-readme.mjs` so `sync-docs:check` passes on Windows.
+
 ## v2.1.3 — 2026-12-24
 - **Fix Repository & Project Name Spelling**: Renamed GitHub repository and all branding/installer/doc references from `Agy-Borad` to `Agy-Board` (`Baicaioo1/Agy-Board`; in-app Antigravity plugin/sidecar name remains **本地用量看板** / `local-usage-monitor`).
 - **Seamless Legacy Hot-Update Migration**: Added `baicaioo1/agy-borad` to `LEGACY_REPOS` in `sidecars/monitor/updater.mjs` and `install.mjs`, and preserved `AGY_BORAD_REPO_URL` / `AGY_BORAD_DIR` env fallbacks in `install.sh` and `install.ps1` so existing machines migrate cleanly on next one-click update.

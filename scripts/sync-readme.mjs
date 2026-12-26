@@ -79,8 +79,6 @@ function buildRecentReleases(lang) {
   if (!existsSync(clPath)) return '';
   const md = readFileSync(clPath, 'utf8');
   const sections = [];
-  const re = /^##\s+(v[^\n]+)\n([\s\S]*?)(?=^##\s+|\Z)/gm;
-  let m;
   const rawParts = md.split(/^##\s+/m).slice(1);
   for (const part of rawParts.slice(0, 4)) {
     const lines = part.trim().split('\n');
@@ -131,6 +129,44 @@ for (const svgRel of ['docs/assets/architecture-dark.svg', 'docs/assets/architec
     } else {
       writeFileSync(svgPath, next, 'utf8');
       console.log(`[sync-readme] Updated ${svgPath}`);
+    }
+  }
+}
+
+// Keep sidecars/monitor/package.json and fallback version strings in sync with plugin.json.
+const sidecarPkgPath = join(ROOT, 'sidecars', 'monitor', 'package.json');
+if (existsSync(sidecarPkgPath)) {
+  const orig = readFileSync(sidecarPkgPath, 'utf8');
+  const parsed = JSON.parse(orig);
+  if (parsed.version !== version) {
+    parsed.version = version;
+    if (CHECK_ONLY) {
+      console.error(`[sync-readme] Out of sync: ${sidecarPkgPath} (${orig.trim()} -> ${version})`);
+      outOfSync = true;
+    } else {
+      writeFileSync(sidecarPkgPath, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+      console.log(`[sync-readme] Updated ${sidecarPkgPath}`);
+    }
+  }
+}
+
+for (const [rel, re, repl] of [
+  ['sidecars/monitor/main.mjs', /(let readInstalledVersion = \(\) => ')[^']+(';)/, `$1${version}$2`],
+  ['sidecars/monitor/index.html', /(id="plugin-ver">)v[^<]+(<\/span>)/, `$1v${version}$2`],
+  ['sidecars/monitor/app.js', /(\? `v\$\{data\.pluginMeta\.version\}` : ')v[^']+(';)/, `$1v${version}$2`],
+]) {
+  const p = join(ROOT, ...rel.split('/'));
+  if (!existsSync(p)) continue;
+  const orig = readFileSync(p, 'utf8');
+  if (!re.test(orig)) continue;
+  const next = orig.replace(re, repl);
+  if (next !== orig) {
+    if (CHECK_ONLY) {
+      console.error(`[sync-readme] Out of sync version fallback: ${p}`);
+      outOfSync = true;
+    } else {
+      writeFileSync(p, next, 'utf8');
+      console.log(`[sync-readme] Updated ${p}`);
     }
   }
 }

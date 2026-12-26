@@ -8,12 +8,20 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// Never let a background async error terminate the sidecar prematurely
+let readyStarted = false;
+let shuttingDown = false;
+let httpServer = null;
+
+// Never let a background async error terminate the sidecar after readiness,
+// but fail fast on startup crashes or port conflicts so the host restarts cleanly.
 process.on('unhandledRejection', (err) => {
   console.error('[sidecar] unhandledRejection:', err?.stack || err);
 });
 process.on('uncaughtException', (err) => {
   console.error('[sidecar] uncaughtException:', err?.stack || err);
+  if (!readyStarted || err?.code === 'EADDRINUSE') {
+    process.exit(1);
+  }
 });
 
 async function loadSidecarSdk() {
@@ -55,15 +63,35 @@ let updater = null;
 let quotaMonitor = null;
 let readInstallMeta = () => ({ repo: '', branch: 'main', installedCommit: '' });
 let readInstalledVersion = () => '2.1.3';
-let readyStarted = false;
+
+function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const forceExit = setTimeout(() => process.exit(code), 1500);
+  forceExit.unref?.();
+  try { quotaMonitor?.stop(); } catch {}
+  try { httpServer?.closeAllConnections?.(); } catch {}
+  Promise.resolve()
+    .then(() => app.close())
+    .catch(() => {})
+    .finally(() => {
+      clearTimeout(forceExit);
+      process.exit(code);
+    });
+}
+
+process.on('SIGTERM', () => shutdown(0));
+process.on('SIGINT', () => shutdown(0));
 
 function scheduleHardRestart() {
-  const timer = setTimeout(async () => {
-    try { quotaMonitor?.stop(); } catch {}
-    try { await app.close(); } catch {}
-    process.exit(0);
-  }, 320);
+  const timer = setTimeout(() => shutdown(0), 320);
   timer.unref?.();
+}
+
+function requireWriteAllowed() {
+  if (process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN) return null;
+  if (process.env.AGY_ALLOW_UNAUTHENTICATED_DEV === '1') return null;
+  return { ok: false, error: '缺少侧边栏认证令牌，已拒绝敏感写操作' };
 }
 
 function startQuotaDeferred() {
@@ -139,8 +167,10 @@ async function loadModules({ startQuotaNow = false } = {}) {
       console.error('[sidecar] invalid AGY_DEMO_QUOTA_JSON:', err?.message || err);
     }
   } else if (typeof parserMod.createOfficialQuotaMonitor === 'function') {
+    const getLocalBucketUsage = (poolId, startMs, endMs, cached) => scanner.getLocalBucketUsage(poolId, startMs, endMs, cached);
+    getLocalBucketUsage.loadAll = () => scanner.loadAllParsedConversations();
     quotaMonitor = parserMod.createOfficialQuotaMonitor({
-      getLocalBucketUsage: (poolId, startMs, endMs) => scanner.getLocalBucketUsage(poolId, startMs, endMs),
+      getLocalBucketUsage,
       getLocalActivitySig: () => scanner.getLocalActivitySig(),
     });
     if (startQuotaNow || readyStarted) {
@@ -158,10 +188,20 @@ const NO_CACHE = { 'Cache-Control': 'no-store' };
 
 function serveStatic(filename, contentType) {
   const fullPath = join(__dirname, filename);
-  return () => new Response(readFileSync(fullPath, 'utf8'), {
-    contentType,
-    headers: NO_CACHE,
-  });
+  return () => {
+    try {
+      return new Response(readFileSync(fullPath, 'utf8'), {
+        contentType,
+        headers: NO_CACHE,
+      });
+    } catch {
+      return new Response('Service Unavailable', {
+        status: 503,
+        contentType: 'text/plain; charset=utf-8',
+        headers: NO_CACHE,
+      });
+    }
+  };
 }
 
 app.page('/', serveStatic('index.html', 'text/html; charset=utf-8'));
@@ -196,16 +236,24 @@ app.api('/api/quota/auth-status', async () => (
   quotaMonitor?.getAuthStatus ? quotaMonitor.getAuthStatus() : { ok: false, error: 'quota monitor not loaded' }
 ), 'POST');
 
-app.api('/api/quota/login', async () => (
-  quotaMonitor?.startLogin ? quotaMonitor.startLogin() : { ok: false, error: 'quota monitor not loaded' }
-), 'POST');
+app.api('/api/quota/login', async () => {
+  const denied = requireWriteAllowed();
+  if (denied) return denied;
+  return quotaMonitor?.startLogin ? quotaMonitor.startLogin() : { ok: false, error: 'quota monitor not loaded' };
+}, 'POST');
 
-app.api('/api/quota/open-terminal', async (data) => (
-  quotaMonitor?.openTerminalHelper ? quotaMonitor.openTerminalHelper(data?.action) : { ok: false, error: 'quota monitor not loaded' }
-), 'POST');
+app.api('/api/quota/open-terminal', async (data) => {
+  const denied = requireWriteAllowed();
+  if (denied) return denied;
+  return quotaMonitor?.openTerminalHelper ? quotaMonitor.openTerminalHelper(data?.action) : { ok: false, error: 'quota monitor not loaded' };
+}, 'POST');
 
 app.api('/api/update/check', () => (updater ? updater.check() : { ok: false, error: 'updater initializing' }), 'POST');
-app.api('/api/update/apply', () => (updater ? updater.apply() : { ok: false, error: 'updater initializing' }), 'POST');
+app.api('/api/update/apply', () => {
+  const denied = requireWriteAllowed();
+  if (denied) return denied;
+  return updater ? updater.apply() : { ok: false, error: 'updater initializing' };
+}, 'POST');
 app.api('/healthz', () => ({ ok: true, pid: process.pid }), 'GET');
 
 try {
@@ -214,6 +262,6 @@ try {
   console.error('[sidecar] initial module load warning:', err?.stack || err);
 }
 
-await app.run();
+httpServer = await app.run();
 readyStarted = true;
 startQuotaDeferred();

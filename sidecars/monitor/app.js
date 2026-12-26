@@ -44,8 +44,11 @@
   let updating = false;
   let syncingQuota = false;
   let authBusy = false;
+  let authPollInFlight = false;
   let authPollTimer = null;
   let authPollDeadline = 0;
+  let fetchSeq = 0;
+  let inFlightUsage = false;
   let authDismissed = false;
   let alertModalOpen = false;
   let alertCloseTimer = null;
@@ -249,6 +252,12 @@
       $(`panel-${name}`).classList.toggle('hidden', name !== tab);
     }
     hideTooltip();
+    if (lastData) {
+      if (tab === 'overview') renderOverview(lastData);
+      else if (tab === 'quota') renderQuotaTab(lastData);
+      else if (tab === 'sessions') renderSessionsTab(lastData);
+      else if (tab === 'timing') renderTimingTab(lastData);
+    }
   }
 
   // Smooth cubic-Bezier transparent sparkline with soft vertical glow (no card box)
@@ -1248,7 +1257,7 @@
         const row = el('div', 'c-row');
         const left = el('div', 'c-row-left');
         const dot = el('span', 'dot');
-        dot.style.background = PALETTE[i % PALETTE.length];
+        dot.style.background = colorForModel(m.name);
         left.appendChild(dot);
         left.appendChild(el('span', 'c-row-name', m.name));
         row.appendChild(left);
@@ -1262,7 +1271,7 @@
         const bar = el('div', 'thin-bar');
         const fill = el('div', 'thin-bar-fill');
         fill.style.width = `${Math.max(4, (m.avgDurationSec / maxAvg) * 100).toFixed(1)}%`;
-        fill.style.background = PALETTE[i % PALETTE.length];
+        fill.style.background = colorForModel(m.name);
         bar.appendChild(fill);
         latWrap.appendChild(bar);
       });
@@ -1519,10 +1528,11 @@
   // ==================== MASTER RENDER & UPDATE ====================
   function renderAll(data) {
     lastData = data;
-    renderOverview(data);
-    renderQuotaTab(data);
-    renderSessionsTab(data);
-    renderTimingTab(data);
+    hideTooltip();
+    if (activeTab === 'overview') renderOverview(data);
+    else if (activeTab === 'quota') renderQuotaTab(data);
+    else if (activeTab === 'sessions') renderSessionsTab(data);
+    else if (activeTab === 'timing') renderTimingTab(data);
     evaluateQuotaAlerts(data);
 
     if (data.pluginMeta) {
@@ -1566,7 +1576,8 @@
     await new Promise((r) => setTimeout(r, 450));
     while (Date.now() < deadline) {
       try {
-        const res = await fetch('/healthz', { cache: 'no-store' });
+        const fetcher = window.sidecar?.fetch || fetch;
+        const res = await fetcher('/healthz', { cache: 'no-store' });
         if (res.ok) {
           const info = await res.json().catch(() => ({}));
           if (!prevPid || !info.pid || info.pid !== prevPid) return true;
@@ -1588,7 +1599,8 @@
 
     let prevPid = 0;
     try {
-      const h = await fetch('/healthz', { cache: 'no-store' });
+      const fetcher = window.sidecar?.fetch || fetch;
+      const h = await fetcher('/healthz', { cache: 'no-store' });
       if (h.ok) prevPid = Number((await h.json().catch(() => ({}))).pid) || 0;
     } catch {}
 
@@ -1804,6 +1816,8 @@
         renderAuthFeedback('等待登录超时；完成授权后请点击「检测登录状态」。', 'info');
         return;
       }
+      if (authPollInFlight) return;
+      authPollInFlight = true;
       try {
         const fetcher = window.sidecar?.fetch || fetch;
         const res = await fetcher('/api/quota/auth-status', {
@@ -1823,7 +1837,9 @@
         } else if (info.loginFlow?.authUrl) {
           renderAuthFeedback(info.loginFlow.message || '请在浏览器完成 Google 账号授权…', 'info', info.loginFlow.authUrl);
         }
-      } catch {}
+      } catch {} finally {
+        authPollInFlight = false;
+      }
     }, 2500);
   }
 
@@ -1954,7 +1970,10 @@
     }
   }
 
-  async function fetchAndRender() {
+  async function fetchAndRender({ fromTimer = false } = {}) {
+    if (fromTimer && inFlightUsage) return;
+    const seq = ++fetchSeq;
+    inFlightUsage = true;
     try {
       const fetcher = window.sidecar?.fetch || fetch;
       const res = await fetcher('/api/usage', {
@@ -1964,10 +1983,14 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (seq !== fetchSeq) return;
       showError('');
       renderAll(data);
     } catch (err) {
+      if (seq !== fetchSeq) return;
       showError(`读取本地用量失败：${err?.message || String(err)}`);
+    } finally {
+      if (seq === fetchSeq) inFlightUsage = false;
     }
   }
 
@@ -2151,7 +2174,7 @@
     });
 
     pollTimer = setInterval(() => {
-      if (autoRefresh && !document.hidden) void fetchAndRender();
+      if (autoRefresh && !document.hidden) void fetchAndRender({ fromTimer: true });
     }, POLL_MS);
 
     void fetchAndRender();

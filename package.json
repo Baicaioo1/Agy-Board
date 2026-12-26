@@ -1,0 +1,20 @@
+{
+  "name": "agy-board",
+  "version": "2.1.3",
+  "private": true,
+  "type": "module",
+  "description": "Agy-Board — zero-dependency local usage & quota monitor sidecar for Antigravity",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/monitor.test.mjs",
+    "test:dst": "node -e \"import('node:child_process').then(({spawnSync})=>{const r=spawnSync(process.execPath,['--test','test/monitor.test.mjs'],{stdio:'inherit',env:{...process.env,TZ:'America/Los_Angeles'}});process.exit(r.status??1);})\"",
+    "syntax": "node --check install.mjs && node --check scripts/sync-readme.mjs && node --check scripts/dev-preview.mjs && node --check scripts/capture-screenshots.mjs && node --check sidecars/monitor/main.mjs && node --check sidecars/monitor/parser.mjs && node --check sidecars/monitor/updater.mjs && node --check sidecars/monitor/app.js && node --check test/monitor.test.mjs",
+    "sync-docs": "node scripts/sync-readme.mjs",
+    "sync-docs:check": "node scripts/sync-readme.mjs --check",
+    "check": "npm run syntax && npm test && npm run test:dst && npm run sync-docs:check",
+    "dev": "node scripts/dev-preview.mjs",
+    "install:local": "node install.mjs"
+  }
+}

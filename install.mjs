@@ -12,6 +12,8 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { UPDATABLE_FILES } from './sidecars/monitor/updater.mjs';
+
 const PLUGIN_NAME = 'local-usage-monitor';
 const DEFAULT_REPO = 'Baicaioo1/Agy-Board';
 const LEGACY_REPOS = new Set(['baicaioo1/local-usage-monitor', 'baicaioo1/agy-borad']);
@@ -47,20 +49,7 @@ function resolveSidecarNodeCommand() {
   return process.execPath;
 }
 
-const FILES_TO_COPY = [
-  'plugin.json',
-  'README.md',
-  'install.mjs',
-  join('assets', 'logo.svg'),
-  join('sidecars', 'monitor', 'package.json'),
-  join('sidecars', 'monitor', 'sidecar.json'),
-  join('sidecars', 'monitor', 'parser.mjs'),
-  join('sidecars', 'monitor', 'updater.mjs'),
-  join('sidecars', 'monitor', 'main.mjs'),
-  join('sidecars', 'monitor', 'index.html'),
-  join('sidecars', 'monitor', 'styles.css'),
-  join('sidecars', 'monitor', 'app.js'),
-];
+const FILES_TO_COPY = UPDATABLE_FILES.map((rel) => join(...rel.split('/')));
 
 const sameDir = resolve(SRC_DIR) === resolve(DEST_DIR);
 if (!sameDir) {
@@ -117,8 +106,9 @@ console.log(`  Node 路径: ${process.execPath} (sidecar command: ${nodeBin})`);
 console.log(`  插件目录 : ${DEST_DIR}`);
 if (commitSha) console.log(`  当前提交 : ${commitSha.slice(0, 7)}`);
 
-// Syntax check installed sidecar modules
-for (const mod of ['main.mjs', 'parser.mjs', 'updater.mjs']) {
+// Syntax check installed sidecar modules (including app.js) and fail non-zero on error.
+let syntaxFailed = false;
+for (const mod of ['main.mjs', 'parser.mjs', 'updater.mjs', 'app.js']) {
   try {
     execFileSync(process.execPath, ['--check', join(DEST_DIR, 'sidecars', 'monitor', mod)], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
@@ -126,8 +116,12 @@ for (const mod of ['main.mjs', 'parser.mjs', 'updater.mjs']) {
       timeout: 5000,
     });
   } catch (err) {
-    console.warn(`  [警告] ${mod} 语法校验未通过: ${err?.stderr?.toString()?.trim() || err.message}`);
+    syntaxFailed = true;
+    console.error(`  [错误] ${mod} 语法校验未通过: ${err?.stderr?.toString()?.trim() || err.message}`);
   }
+}
+if (syntaxFailed) {
+  process.exit(1);
 }
 
 // Diagnostic: check sidecar_sdk presence & recent sidecar.log

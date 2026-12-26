@@ -1,14 +1,23 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
   classifyError,
+  createUsageScanner,
   estimateCostUsd,
+  parseAgyUsageJson,
   parseAnnotationTitle,
   parseTranscriptText,
+  resolveQuietAgyLogPath,
 } from '../sidecars/monitor/parser.mjs';
 import {
   DEFAULT_REPO,
+  applyFilesWithRollback,
+  fetchFilesViaLocalRepo,
   isHostElectronExe,
   readInstallMeta,
 } from '../sidecars/monitor/updater.mjs';
@@ -128,4 +137,139 @@ test('readInstallMeta returns normalized metadata for Agy-Board', () => {
   assert.equal(typeof meta.installedCommit, 'string');
   assert.equal(typeof meta.repoRoot, 'string');
   assert.equal(typeof meta.installedAtMs, 'number');
+});
+
+test('estimateCostUsd sanitizes negative/NaN/string tokens and invalid dates', () => {
+  assert.equal(estimateCostUsd('gemini-4-carbon', -500, NaN, 'abc', 'not-a-date'), 0);
+  // Missing/invalid date must NOT trigger pre-2026-12-01 promo rate (standard 4.0 + 0.2 + 20.0 = 24.2)
+  assert.equal(estimateCostUsd('gemini-4-carbon', 1_000_000, 1_000_000, 1_000_000, ''), 24.2);
+  assert.equal(estimateCostUsd('gemini-4-carbon', '1000000', 0, Infinity, '1970-01-01'), 2.0);
+});
+
+test('parseAnnotationTitle preserves UTF-16 surrogate pairs (emoji) and \\xNN escapes', () => {
+  const pbtxt = 'custom_title: "🚀 修复 \\344\\270\\255\\346\\226\\207\\x20\\x41\\"B\\""';
+  assert.equal(parseAnnotationTitle(pbtxt), '🚀 修复 中文 A"B"');
+});
+
+test('parseTranscriptText handles BOM, CRLF, truncated JSON, 10MB tool line, and epoch-0 timestamps', () => {
+  const hugeTool = JSON.stringify({ type: 'TOOL_OUTPUT', created_at: '2026-12-24T01:00:12Z', content: 'x'.repeat(10 * 1024 * 1024) });
+  const text = '\uFEFF' + [
+    '[]',
+    'null',
+    '123',
+    JSON.stringify({ type: 'USER_INPUT', created_at: '2026-12-24T01:00:00Z', content: '<USER_REQUEST>极端用例</USER_REQUEST>' }),
+    JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: '2026-12-24T01:00:10Z', model: 'gemini-4-carbon', status: 'DONE', input_tokens: 1_000_000, cache_read_tokens: 0, output_tokens: 0 }),
+    hugeTool,
+    JSON.stringify({ type: 'PLANNER_RESPONSE', model: 'gemini-4-carbon', status: 'DONE', input_tokens: 1_000_000, cache_read_tokens: 0, output_tokens: 0 }),
+    '{"type":"PLANNER_RESPONSE","input_tok',
+  ].join('\r\n');
+
+  const t0 = Date.now();
+  const parsed = parseTranscriptText(text, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 0);
+  assert.ok(Date.now() - t0 < 2000, '10MB tool line should parse quickly without full JSON.parse');
+  assert.equal(parsed.turns, 2);
+  assert.equal(parsed.events[0].durationSec, 2);
+  // Second planner has no created_at and fileMtimeMs=0 => must use standard rate (4.0, NOT promo 2.0) and hour -1
+  assert.equal(parsed.events[1].hour, -1);
+  assert.equal(parsed.events[1].estCostUsd, 4.0);
+  assert.equal(parsed.events[0].estCostUsd, 4.0);
+});
+
+test('createUsageScanner reads incrementally across appends, handles incomplete tail & DST heatmap continuity', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-board-scan-'));
+  try {
+    const convId = '11111111-1111-1111-1111-111111111111';
+    const logDir = join(dir, 'brain', convId, '.system_generated', 'logs');
+    mkdirSync(logDir, { recursive: true });
+    const logPath = join(logDir, 'transcript.jsonl');
+
+    const line1 = JSON.stringify({ type: 'USER_INPUT', created_at: '2026-03-08T18:00:00Z', content: '<USER_REQUEST>DST Test</USER_REQUEST>' }) + '\n';
+    const line2 = JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: '2026-03-08T18:00:05Z', model: 'gemini-4-neon', input_tokens: 1000, cache_read_tokens: 0, output_tokens: 200 }) + '\n';
+    const partial = '{"type":"PLANNER_RESPONSE","created_at":"2026-03-08T18:01:00Z","model":"gemini-4-neon","input_tokens":500';
+    writeFileSync(logPath, line1 + line2 + partial, 'utf8');
+
+    // Day after US spring-forward DST (2026-03-08 is 23h in America/Los_Angeles)
+    const fixedNow = Date.parse('2026-03-09T20:00:00Z');
+    const scanner = createUsageScanner({ appDataDir: dir, extraRoots: [{ dir, surface: 'app' }], now: () => fixedNow });
+    const r1 = scanner.scan();
+    assert.equal(r1.summary.allTime.turns, 1);
+    const heatDates = r1.heatmap.days.map((d) => d.date);
+    assert.equal(new Set(heatDates).size, 28, 'heatmap must have 28 unique calendar days across DST');
+    assert.ok(heatDates.includes('2026-03-08'), 'spring DST day must not be skipped');
+
+    // Complete the partial line and append; scanner should pick it up incrementally without double-counting
+    writeFileSync(logPath, line1 + line2 + partial + ',"output_tokens":100}\n', 'utf8');
+    const r2 = scanner.scan();
+    assert.equal(r2.summary.allTime.turns, 2);
+    assert.equal(r2.summary.allTime.inputTokens, 1500);
+    assert.equal(r2.summary.allTime.outputTokens, 300);
+
+    // Truncate/rewrite with smaller content => scanner resets byteOffset cleanly
+    writeFileSync(logPath, line1 + line2, 'utf8');
+    const r3 = scanner.scan();
+    assert.equal(r3.summary.allTime.turns, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseAgyUsageJson ignores noisy brace prefixes and clamps fractions', () => {
+  const noisy = [
+    'warning: {config: legacy} loaded',
+    JSON.stringify({
+      command: {
+        data: {
+          description: 'ok',
+          groups: [{
+            name: 'Gemini',
+            buckets: [{ id: 'gemini-5h', window: '5h', remaining_fraction: 1.8, reset_time: '2026-12-27T10:00:00Z' }],
+          }],
+        },
+      },
+    }),
+  ].join('\n');
+  const parsed = parseAgyUsageJson(noisy);
+  assert.ok(parsed);
+  assert.equal(parsed.buckets[0].remainingFraction, 1);
+  assert.equal(parsed.buckets[0].usedFraction, 0);
+  assert.equal(resolveQuietAgyLogPath('/tmp/x', 'win32'), 'NUL');
+});
+
+test('applyFilesWithRollback restores prior files and removes new files on failure', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-board-rb-'));
+  try {
+    const f1 = join(dir, 'a.txt');
+    const f2 = join(dir, 'b.txt');
+    const f3 = join(dir, 'c.txt');
+    writeFileSync(f1, 'old-a', 'utf8');
+    writeFileSync(f2, 'old-b', 'utf8');
+    const pending = [
+      { rel: 'a.txt', dest: f1, prevBuf: Buffer.from('old-a'), nextBuf: Buffer.from('new-a') },
+      { rel: 'new.txt', dest: f3, prevBuf: null, nextBuf: Buffer.from('new-c') },
+      { rel: 'b.txt', dest: f2, prevBuf: Buffer.from('old-b'), nextBuf: Buffer.from('new-b') },
+    ];
+    let calls = 0;
+    const res = applyFilesWithRollback(pending, (dest, buf) => {
+      calls += 1;
+      if (calls === 3) throw new Error('EPERM simulated');
+      writeFileSync(dest, buf);
+    });
+    assert.equal(res.ok, false);
+    assert.equal(readFileSync(f1, 'utf8'), 'old-a');
+    assert.equal(readFileSync(f2, 'utf8'), 'old-b');
+    assert.throws(() => readFileSync(f3), /ENOENT/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fetchFilesViaLocalRepo refuses non-target branches', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-board-git-'));
+  try {
+    execFileSync('git', ['init', '-b', 'feature/dev'], { cwd: dir, stdio: 'ignore' });
+    const res = await fetchFilesViaLocalRepo(dir, 'main', '0'.repeat(40));
+    assert.equal(res, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

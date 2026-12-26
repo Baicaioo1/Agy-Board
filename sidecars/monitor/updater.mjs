@@ -256,9 +256,15 @@ export async function checkRemoteHead(meta = readInstallMeta()) {
   };
 }
 
-async function fetchFilesViaLocalRepo(repoRoot, branch, targetSha) {
+export async function fetchFilesViaLocalRepo(repoRoot, branch, targetSha) {
   if (!repoRoot || !existsSync(join(repoRoot, '.git'))) return null;
-  const dirty = await runFirstWorking(gitCandidates(), ['status', '--porcelain', '--untracked-files=no'], {
+  const curBranch = await runFirstWorking(gitCandidates(), ['symbolic-ref', '--short', 'HEAD'], {
+    cwd: repoRoot,
+    timeoutMs: 5000,
+  });
+  if (!curBranch.ok || curBranch.stdout.trim() !== branch) return null;
+
+  const dirty = await runFirstWorking(gitCandidates(), ['status', '--porcelain'], {
     cwd: repoRoot,
     timeoutMs: 5000,
   });
@@ -351,6 +357,26 @@ async function fetchFilesViaTempClone(repo, branch, targetSha) {
   }
 }
 
+export function applyFilesWithRollback(pendingWrites, writeFn = writeFileAtomic) {
+  const applied = [];
+  try {
+    for (const item of pendingWrites) {
+      writeFn(item.dest, item.nextBuf);
+      applied.push(item);
+    }
+    return { ok: true, applied };
+  } catch (writeErr) {
+    for (let i = applied.length - 1; i >= 0; i -= 1) {
+      const item = applied[i];
+      try {
+        if (item.prevBuf === null) rmSync(item.dest, { force: true });
+        else writeFileAtomic(item.dest, item.prevBuf);
+      } catch {}
+    }
+    return { ok: false, applied, error: writeErr };
+  }
+}
+
 export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
   let inFlight = null;
 
@@ -408,8 +434,8 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
       const targetSha = status.remoteCommit;
       const fetched =
         (await fetchFilesViaLocalRepo(meta.repoRoot, meta.branch, targetSha)) ||
-        (await fetchFilesViaGh(meta.repo, targetSha)) ||
         (await fetchFilesViaRawHttps(meta.repo, targetSha)) ||
+        (await fetchFilesViaGh(meta.repo, targetSha)) ||
         (await fetchFilesViaTempClone(meta.repo, meta.branch, targetSha));
 
       if (!fetched) {
@@ -511,28 +537,44 @@ export function createUpdater({ onHotReload, onScheduleRestart } = {}) {
       }
       fetched.files.set('sidecars/monitor/sidecar.json', Buffer.from(JSON.stringify(parsedSidecar, null, 2) + '\n', 'utf8'));
 
-      // Detect whether hot module reload or full process restart is required
+      // Detect whether hot module reload or full process restart is required,
+      // snapshotting previous contents so partial failures roll back cleanly.
       let needsHardRestart = false;
       let needsHotReload = false;
+      const pendingWrites = [];
       for (const rel of UPDATABLE_FILES) {
         const dest = join(PLUGIN_DIR, ...rel.split('/'));
         const nextBuf = fetched.files.get(rel);
         let changed = true;
+        let prevBuf = null;
         if (existsSync(dest)) {
           try {
+            prevBuf = readFileSync(dest);
             if (rel === 'sidecars/monitor/sidecar.json') {
-              const oldParsed = JSON.parse(readFileSync(dest, 'utf8'));
+              const oldParsed = JSON.parse(prevBuf.toString('utf8'));
               changed = JSON.stringify(oldParsed) !== JSON.stringify(parsedSidecar);
             } else {
-              changed = !readFileSync(dest).equals(nextBuf);
+              changed = !prevBuf.equals(nextBuf);
             }
           } catch {}
         }
         if (changed) {
-          writeFileAtomic(dest, nextBuf);
-          if (HARD_RESTART_FILES.has(rel)) needsHardRestart = true;
-          else if (HOT_MODULE_FILES.has(rel)) needsHotReload = true;
+          pendingWrites.push({ rel, dest, nextBuf, prevBuf });
         }
+      }
+
+      const rollbackRes = applyFilesWithRollback(pendingWrites, writeFileAtomic);
+      if (!rollbackRes.ok) {
+        return {
+          ...status,
+          ok: false,
+          updated: false,
+          error: `写入更新文件失败，已回滚全部更改：${rollbackRes.error?.message || String(rollbackRes.error)}`,
+        };
+      }
+      for (const item of rollbackRes.applied) {
+        if (HARD_RESTART_FILES.has(item.rel)) needsHardRestart = true;
+        else if (HOT_MODULE_FILES.has(item.rel)) needsHotReload = true;
       }
 
       const nextMeta = {

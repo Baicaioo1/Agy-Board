@@ -693,7 +693,7 @@ function addEventToModelMap(map, key, family, pool, ev) {
   if (ev.durationSec !== null && ev.durationSec >= 0) row.durations.push(ev.durationSec);
 }
 
-function buildRangeStats(parsedList, startMs, endMs, { poolFilter = null, includeAll = false } = {}) {
+function buildRangeStats(parsedList, startMs, endMs, { poolFilter = null, includeAll = false, includeConversations = false } = {}) {
   let turns = 0;
   let compactionCalls = 0;
   let compactionTokens = 0;
@@ -732,9 +732,22 @@ function buildRangeStats(parsedList, startMs, endMs, { poolFilter = null, includ
   const sparkCost = new Array(SPARKLINE_BUCKETS).fill(0);
   const familyMap = new Map();
   const exactModelMap = new Map();
+  const rangeConvEntries = includeConversations ? [] : null;
 
   for (const conv of parsedList) {
     let convTouched = false;
+    let cTurns = 0;
+    let cCompactionCalls = 0;
+    let cInputTokens = 0;
+    let cCacheReadTokens = 0;
+    let cOutputTokens = 0;
+    let cEstCostUsd = 0;
+    let cLastActivityMs = 0;
+    let cLatestModel = '';
+    let cLatestFamily = '';
+    let cLatestContextTokens = 0;
+    let cLatestContextTs = -1;
+
     for (const ev of conv.events) {
       if (poolFilter && ev.pool !== poolFilter) continue;
       if (!includeAll && (ev.ts < startMs || ev.ts > endMs)) continue;
@@ -742,8 +755,10 @@ function buildRangeStats(parsedList, startMs, endMs, { poolFilter = null, includ
       if (ev.kind === 'checkpoint') {
         compactionCalls += 1;
         compactionTokens += ev.totalTokens;
+        cCompactionCalls += 1;
       } else {
         turns += 1;
+        cTurns += 1;
         if (ev.status === 'ERROR') errorTurns += 1;
         else if (ev.status === 'CANCELED') canceledTurns += 1;
         else successTurns += 1;
@@ -753,6 +768,27 @@ function buildRangeStats(parsedList, startMs, endMs, { poolFilter = null, includ
       cacheReadTokens += ev.cacheReadTokens;
       outputTokens += ev.outputTokens;
       estCostUsd += ev.estCostUsd;
+
+      if (includeConversations) {
+        cInputTokens += ev.inputTokens;
+        cCacheReadTokens += ev.cacheReadTokens;
+        cOutputTokens += ev.outputTokens;
+        cEstCostUsd += ev.estCostUsd;
+        if (ev.ts >= cLastActivityMs) {
+          cLastActivityMs = ev.ts;
+          if (ev.model && ev.model !== 'unknown') {
+            cLatestModel = ev.model;
+            cLatestFamily = ev.family;
+          }
+        }
+        if (ev.kind !== 'checkpoint') {
+          const evPrompt = ev.inputTokens + ev.cacheReadTokens;
+          if (evPrompt > 0 && ev.ts >= cLatestContextTs) {
+            cLatestContextTs = ev.ts;
+            cLatestContextTokens = evPrompt;
+          }
+        }
+      }
 
       const idx = Math.min(
         SPARKLINE_BUCKETS - 1,
@@ -774,13 +810,52 @@ function buildRangeStats(parsedList, startMs, endMs, { poolFilter = null, includ
       }
     }
 
-    if (convTouched) conversations += 1;
+    if (convTouched) {
+      conversations += 1;
+      if (rangeConvEntries) {
+        const cPromptTokens = cInputTokens + cCacheReadTokens;
+        const cTotalTokens = cPromptTokens + cOutputTokens;
+        rangeConvEntries.push({
+          conversationId: conv.conversationId,
+          title: conv.title,
+          isSubagent: Boolean(conv.isSubagent),
+          latestModel: cLatestModel || conv.latestModel,
+          latestFamily: cLatestFamily || conv.latestFamily,
+          turns: cTurns,
+          compactionCalls: cCompactionCalls,
+          currentContextTokens: includeAll
+            ? conv.currentContextTokens
+            : (cLatestContextTokens || conv.currentContextTokens),
+          totalInputTokens: cInputTokens,
+          totalCacheReadTokens: cCacheReadTokens,
+          totalPromptTokens: cPromptTokens,
+          totalOutputTokens: cOutputTokens,
+          totalTokens: cTotalTokens,
+          estCostUsd: cEstCostUsd,
+          cacheHitRate: cPromptTokens > 0 ? cCacheReadTokens / cPromptTokens : 0,
+          lastActivityMs: cLastActivityMs || conv.lastActivityMs,
+        });
+      }
+    }
   }
 
   const promptTokens = inputTokens + cacheReadTokens;
   const totalTokens = promptTokens + outputTokens;
   const cacheHitRate = promptTokens > 0 ? cacheReadTokens / promptTokens : 0;
   const avgCostUsd = turns > 0 ? estCostUsd / turns : 0;
+
+  let conversationRanks;
+  if (rangeConvEntries) {
+    const denomTok = Math.max(1, totalTokens);
+    const denomCost = Math.max(1e-9, estCostUsd);
+    conversationRanks = rangeConvEntries
+      .map((item) => ({
+        ...item,
+        tokenShareAll: item.totalTokens / denomTok,
+        costShareAll: item.estCostUsd / denomCost,
+      }))
+      .sort((a, b) => b.totalTokens - a.totalTokens || b.lastActivityMs - a.lastActivityMs);
+  }
 
   return {
     turns,
@@ -806,6 +881,7 @@ function buildRangeStats(parsedList, startMs, endMs, { poolFilter = null, includ
     },
     models: aggregateModelList(familyMap, totalTokens, estCostUsd),
     exactModels: aggregateModelList(exactModelMap, totalTokens, estCostUsd),
+    ...(conversationRanks ? { conversationRanks } : {}),
   };
 }
 
@@ -1513,11 +1589,11 @@ export function createUsageScanner({ appDataDir = resolveAppDataDir(), extraRoot
     const parsedList = loadAllParsedConversations();
 
     const summary = {
-      '5h': buildRangeStats(parsedList, currentNow - FIVE_HOURS_MS, currentNow),
-      today: buildRangeStats(parsedList, todayStart, currentNow),
-      last7d: buildRangeStats(parsedList, localDaysBefore(todayStart, 6), currentNow),
-      last30d: buildRangeStats(parsedList, localDaysBefore(todayStart, 29), currentNow),
-      allTime: buildRangeStats(parsedList, 0, Number.POSITIVE_INFINITY, { includeAll: true }),
+      '5h': buildRangeStats(parsedList, currentNow - FIVE_HOURS_MS, currentNow, { includeConversations: true }),
+      today: buildRangeStats(parsedList, todayStart, currentNow, { includeConversations: true }),
+      last7d: buildRangeStats(parsedList, localDaysBefore(todayStart, 6), currentNow, { includeConversations: true }),
+      last30d: buildRangeStats(parsedList, localDaysBefore(todayStart, 29), currentNow, { includeConversations: true }),
+      allTime: buildRangeStats(parsedList, 0, Number.POSITIVE_INFINITY, { includeAll: true, includeConversations: true }),
     };
 
     const { heatmap, modelTimeline, daily14 } = buildHeatmapAndTimeline(parsedList, currentNow);

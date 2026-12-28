@@ -2,6 +2,11 @@
 
 All notable changes to **Agy-Board** (`local-usage-monitor` / **本地用量看板**) are documented in this file.
 
+## v2.2.0 — 2026-12-29
+- **Refined Smoked-Graphite & Frosted Alabaster UI Redesign**: Kept tactile frosted-glass surfaces (`backdrop-filter`) while removing purple/teal ambient glows and SVG noise; introduced neutral graphite (dark) and alabaster (light) palettes, a flat cobalt 3-bar logo, strict 4px spacing with nested radii, unified 16px/1.5-stroke icons, crisp CJK + monospace (`--font-mono`) typography, and cross-tab consistent theme-aware chart colors.
+- **Compact Overview with Collapsible Models & Top 5 Sessions**: Collapsed **各模型使用数据** to top 4 models by default with an inline expand/collapse toggle and aggregated tail models (`其他`) in dual distribution donuts; added a compact **会话消耗排行** Top 5 preview card synced to Overview's selected period with one-click jump to **会话排行**.
+- **Period-Scoped Session Rankings (`5h` / `今日` / `7天` / `30天` / `累计`)**: Added per-period `conversationRanks` aggregation in `parser.mjs` (zero extra I/O) and a dedicated period selector + clean filter/sort toolbar in the **会话排行** tab, covered by expanded unit tests (14/14 passing) and refreshed 2x screenshots.
+
 ## v2.1.4 — 2026-12-27
 - **Incremental Transcript Parser & Atomic Updater Rollback**: Replaced full-file transcript reads (removing the 64 MB cap) with 64 KiB streaming incremental parsing, `ino`/truncation reset, and fast pre-filtering; added reverse-order rollback on updater write failures, `main`-branch/clean-tree checks in `fetchFilesViaLocalRepo`, and parallel raw HTTPS downloads before `gh` fallback.
 - **Security, Stability & DST Fixes**: Added write-token guards on `/api/update/apply`, `/api/quota/login`, and `/api/quota/open-terminal`; fixed local-calendar DST heatmap continuity, UTF-16 surrogate-pair `.pbtxt` unescaping, epoch-0/NaN pricing guards, fail-fast `EADDRINUSE` exit, and UI fetch/tab-render races.

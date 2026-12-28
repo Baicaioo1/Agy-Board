@@ -213,6 +213,57 @@ test('createUsageScanner reads incrementally across appends, handles incomplete 
   }
 });
 
+test('createUsageScanner computes range-scoped conversationRanks accurately across periods', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-board-ranks-'));
+  try {
+    const fixedNow = Date.parse('2026-06-15T12:00:00Z');
+    const idRecent = '22222222-2222-4222-8222-222222222201';
+    const idOlder = '22222222-2222-4222-8222-222222222202';
+
+    const writeConv = (id, events) => {
+      const logDir = join(dir, 'brain', id, '.system_generated', 'logs');
+      mkdirSync(logDir, { recursive: true });
+      writeFileSync(join(logDir, 'transcript.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+    };
+
+    // idRecent has 1 turn 1h ago (2500 tok) + 1 turn 10d ago (10000 tok)
+    writeConv(idRecent, [
+      { type: 'USER_INPUT', created_at: new Date(fixedNow - 10 * 86400_000).toISOString(), content: '<USER_REQUEST>Recent Conv</USER_REQUEST>' },
+      { type: 'PLANNER_RESPONSE', created_at: new Date(fixedNow - 10 * 86400_000).toISOString(), model: 'gemini-4-neon', input_tokens: 8000, cache_read_tokens: 1000, output_tokens: 1000 },
+      { type: 'PLANNER_RESPONSE', created_at: new Date(fixedNow - 3600_000).toISOString(), model: 'gemini-4-neon', input_tokens: 1500, cache_read_tokens: 500, output_tokens: 500 },
+    ]);
+    // idOlder has 1 turn 3d ago (5000 tok)
+    writeConv(idOlder, [
+      { type: 'USER_INPUT', created_at: new Date(fixedNow - 3 * 86400_000).toISOString(), content: '<USER_REQUEST>Older Conv</USER_REQUEST>' },
+      { type: 'PLANNER_RESPONSE', created_at: new Date(fixedNow - 3 * 86400_000).toISOString(), model: 'claude-opus-5-5', input_tokens: 3000, cache_read_tokens: 1000, output_tokens: 1000 },
+    ]);
+
+    const scanner = createUsageScanner({ appDataDir: dir, extraRoots: [{ dir, surface: 'app' }], now: () => fixedNow });
+    const res = scanner.scan();
+
+    // 5h: only idRecent with its 1 recent turn (2500 tok, 100% share)
+    assert.equal(res.summary['5h'].conversationRanks.length, 1);
+    assert.equal(res.summary['5h'].conversationRanks[0].conversationId, idRecent);
+    assert.equal(res.summary['5h'].conversationRanks[0].totalTokens, 2500);
+    assert.equal(res.summary['5h'].conversationRanks[0].turns, 1);
+    assert.equal(res.summary['5h'].conversationRanks[0].tokenShareAll, 1);
+
+    // last7d: idOlder (5000 tok) ranks above idRecent (2500 tok)
+    assert.equal(res.summary.last7d.conversationRanks.length, 2);
+    assert.equal(res.summary.last7d.conversationRanks[0].conversationId, idOlder);
+    assert.equal(res.summary.last7d.conversationRanks[0].totalTokens, 5000);
+    assert.equal(res.summary.last7d.conversationRanks[1].conversationId, idRecent);
+    assert.equal(res.summary.last7d.conversationRanks[1].totalTokens, 2500);
+
+    // allTime: idRecent (12500 tok) ranks above idOlder (5000 tok)
+    assert.equal(res.summary.allTime.conversationRanks.length, 2);
+    assert.equal(res.summary.allTime.conversationRanks[0].conversationId, idRecent);
+    assert.equal(res.summary.allTime.conversationRanks[0].totalTokens, 12500);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('parseAgyUsageJson ignores noisy brace prefixes and clamps fractions', () => {
   const noisy = [
     'warning: {config: legacy} loaded',

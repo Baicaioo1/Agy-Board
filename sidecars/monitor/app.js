@@ -11,8 +11,11 @@
     alerts: 'lum-quota-alerts-v1',
   };
 
-  // Curated 8-color luxury frosted-glass data palette (zero error-red confusion)
-  const PALETTE = ['#5b8cff', '#f0b856', '#32d583', '#a78bfa', '#38bdf8', '#38c9c0', '#818cf8', '#d4a373'];
+  // Theme-aware cohesive 8-color instrument palette (cobalt lead, zero violet/red slop)
+  const PALETTE = [
+    'var(--series-0)', 'var(--series-1)', 'var(--series-2)', 'var(--series-3)',
+    'var(--series-4)', 'var(--series-5)', 'var(--series-6)', 'var(--series-7)',
+  ];
   const modelColorRegistry = new Map();
 
   function colorForModel(name) {
@@ -24,10 +27,15 @@
   }
   const ALERT_TIERS = [0, 5, 10, 15, 20, 25];
   const RANGE_LABELS = { '5h': '近 5 小时', today: '今日', last7d: '近 7 天', last30d: '近 30 天', allTime: '累计' };
+  const OVERVIEW_MODELS_LIMIT = 4;
+  const OVERVIEW_SESSIONS_LIMIT = 5;
+  const DONUT_MAX_SLICES = 5;
 
   let activeTab = 'overview';
   let activeRange = 'allTime';
+  let activeSessionsRange = 'allTime';
   let activeModelView = 'exact';
+  let modelsExpanded = false;
   let activeHeatMetric = 'tokens';
   let activeBarDays = 14;
   let activePool = 'gemini';
@@ -224,8 +232,8 @@
     if (btn) {
       clearNode(btn);
       const svg = svgEl('svg', {
-        width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
-        stroke: 'currentColor', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+        width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
       });
       if (mode === 'dark') {
         svg.appendChild(svgEl('circle', { cx: 12, cy: 12, r: 4 }));
@@ -235,7 +243,7 @@
         btn.title = '切换为浅色主题';
       } else {
         svg.appendChild(svgEl('path', { d: 'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z' }));
-        btn.title = '切换为黑曜石暗色主题';
+        btn.title = '切换为暗色主题';
       }
       btn.appendChild(svg);
     }
@@ -260,13 +268,13 @@
     }
   }
 
-  // Smooth cubic-Bezier transparent sparkline with soft vertical glow (no card box)
+  // Crisp hairline sparkline with restrained tonal wash
   function renderSparkline(id, values, strokeColor) {
     const box = $(id);
     clearNode(box);
     const arr = Array.isArray(values) && values.length ? values : [0, 0];
     const W = 240;
-    const H = 30;
+    const H = 28;
     const maxV = Math.max(1e-9, ...arr);
     const hasData = arr.some((v) => v > 0);
     const gradId = `sg-${id}`;
@@ -274,8 +282,8 @@
 
     const defs = svgEl('defs');
     const grad = svgEl('linearGradient', { id: gradId, x1: '0%', y1: '0%', x2: '0%', y2: '100%' });
-    grad.appendChild(svgEl('stop', { offset: '0%', 'stop-color': strokeColor, 'stop-opacity': '0.28' }));
-    grad.appendChild(svgEl('stop', { offset: '100%', 'stop-color': strokeColor, 'stop-opacity': '0' }));
+    grad.appendChild(svgEl('stop', { offset: '0%', style: `stop-color: ${strokeColor}; stop-opacity: 0.14` }));
+    grad.appendChild(svgEl('stop', { offset: '100%', style: `stop-color: ${strokeColor}; stop-opacity: 0` }));
     defs.appendChild(grad);
     svg.appendChild(defs);
 
@@ -304,7 +312,7 @@
     }
 
     svg.appendChild(svgEl('path', {
-      d: lineD, fill: 'none', stroke: strokeColor, 'stroke-width': 1.8,
+      d: lineD, fill: 'none', stroke: strokeColor, 'stroke-width': 1.5,
       'stroke-linecap': 'round', 'stroke-linejoin': 'round',
     }));
     box.appendChild(svg);
@@ -338,15 +346,17 @@
     $('kpi-avg-cost').textContent = `单次均价 ${fmtMoney(s.avgCostUsd)}`;
     $('kpi-cost-sub').textContent = `标准 API 费率 · ${s.conversations} 会话`;
 
-    renderSparkline('spark-requests', s.sparkline.requests, '#5b8cff');
-    renderSparkline('spark-tokens', s.sparkline.tokens, '#32d583');
-    renderSparkline('spark-cost', s.sparkline.cost, '#f0b856');
+    renderSparkline('spark-requests', s.sparkline.requests, 'var(--accent)');
+    renderSparkline('spark-tokens', s.sparkline.tokens, 'var(--jade)');
+    renderSparkline('spark-cost', s.sparkline.cost, 'var(--gold)');
 
-    // Per-Model Data Table
+    // Per-Model Data Table (collapsible) & Compact Top Sessions Preview
     const modelList = activeModelView === 'family' ? (s.models || []) : (s.exactModels || []);
     renderOverviewModelsTable(modelList);
+    const rangeConvs = Array.isArray(s.conversationRanks) ? s.conversationRanks : (data.conversations || []);
+    renderOverviewSessionsPreview(rangeConvs, rLabel);
 
-    // Dual Donuts (always clean family or active view)
+    // Dual Donuts (top 4 + aggregated tail when >5 models)
     renderDonut('donut-tokens', modelList, 'tokens');
     renderDonut('donut-cost', modelList, 'cost');
 
@@ -358,13 +368,18 @@
   function renderOverviewModelsTable(list) {
     const wrap = $('ov-models-table');
     clearNode(wrap);
-    $('ov-model-count').textContent = `${list.length} 个模型`;
-    if (!list.length) {
+    const totalCount = list.length;
+    const isCollapsible = totalCount > OVERVIEW_MODELS_LIMIT;
+    const visible = (isCollapsible && !modelsExpanded) ? list.slice(0, OVERVIEW_MODELS_LIMIT) : list;
+    $('ov-model-count').textContent = isCollapsible && !modelsExpanded
+      ? `显示前 ${visible.length} / 共 ${totalCount} 个模型`
+      : `${totalCount} 个模型`;
+    if (!totalCount) {
       wrap.appendChild(el('div', 'empty-note', '当前时间范围内暂无模型消耗'));
       return;
     }
     const maxTok = Math.max(1, list[0].totalTokens || 1);
-    list.forEach((m) => {
+    visible.forEach((m) => {
       const color = colorForModel(m.name);
       const row = el('div', 'm-row');
 
@@ -395,6 +410,84 @@
 
       wrap.appendChild(row);
     });
+
+    if (isCollapsible) {
+      const hiddenCount = totalCount - OVERVIEW_MODELS_LIMIT;
+      const toggle = el('button', 'collapse-toggle');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', String(modelsExpanded));
+      toggle.appendChild(el('span', '', modelsExpanded ? '收起其余模型' : `展开其余 ${hiddenCount} 个模型`));
+      const ico = svgEl('svg', {
+        width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+        'aria-hidden': 'true',
+      });
+      ico.appendChild(svgEl('path', { d: modelsExpanded ? 'm18 15-6-6-6 6' : 'm6 9 6 6 6-6' }));
+      toggle.appendChild(ico);
+      toggle.addEventListener('click', () => {
+        modelsExpanded = !modelsExpanded;
+        if (lastData) renderOverview(lastData);
+      });
+      wrap.appendChild(toggle);
+    }
+  }
+
+  function renderOverviewSessionsPreview(convs, rangeLabel) {
+    const wrap = $('ov-rank-list');
+    clearNode(wrap);
+    const primaries = (convs || []).filter((c) => !c.isSubagent);
+    const source = primaries.length ? primaries : (convs || []);
+    const sorted = [...source].sort((a, b) => (b.totalTokens || 0) - (a.totalTokens || 0));
+    const top = sorted.slice(0, OVERVIEW_SESSIONS_LIMIT);
+    $('ov-rank-count').textContent = sorted.length
+      ? `${rangeLabel} · 前 ${top.length} / 共 ${sorted.length} 个会话`
+      : `${rangeLabel} · 0 个会话`;
+
+    if (!top.length) {
+      wrap.appendChild(el('div', 'empty-note', '当前统计周期内暂无会话消耗'));
+      return;
+    }
+
+    const hostConvId = (window.sidecar && window.sidecar.conversationId) || '';
+    const maxTok = Math.max(1, top[0].totalTokens || 1);
+    top.forEach((c, idx) => {
+      const rank = idx + 1;
+      const row = el('button', 'ov-rank-row');
+      row.type = 'button';
+      row.addEventListener('click', () => {
+        selectedConvId = c.conversationId;
+        setSessionsRange(activeRange, { render: false });
+        switchTab('sessions');
+        void fetchAndRender();
+      });
+
+      row.appendChild(el('span', rank <= 3 ? `rank-medal m-${rank}` : 'rank-medal', `${rank}`));
+
+      const main = el('div', 'ov-rank-main');
+      const topLine = el('div', 'rank-top');
+      if (c.conversationId === hostConvId) topLine.appendChild(el('span', 'tag tag-ok', '当前'));
+      const titleEl = el('span', 'rank-title', c.title);
+      titleEl.title = c.title;
+      topLine.appendChild(titleEl);
+      main.appendChild(topLine);
+
+      const bar = el('div', 'thin-bar');
+      const fill = el('div', 'thin-bar-fill');
+      fill.style.width = `${Math.max(2, ((c.totalTokens || 0) / maxTok) * 100).toFixed(1)}%`;
+      fill.style.background = 'var(--accent)';
+      bar.appendChild(fill);
+      main.appendChild(bar);
+
+      main.appendChild(el('div', 'ov-rank-sub tabular', `${c.latestModel} · ${c.turns} 轮 · 命中 ${fmtPct(c.cacheHitRate)}`));
+      row.appendChild(main);
+
+      const right = el('div', 'm-right tabular');
+      right.appendChild(el('span', 'm-tok', fmtTokens(c.totalTokens)));
+      right.appendChild(el('span', 'muted', `${fmtMoney(c.estCostUsd)} · ${fmtPct(c.tokenShareAll)}`));
+      row.appendChild(right);
+
+      wrap.appendChild(row);
+    });
   }
 
   function renderDonut(containerId, models, metric) {
@@ -409,12 +502,37 @@
       wrap.appendChild(el('div', 'empty-note', '暂无数据'));
       return;
     }
-    const sorted = [...models].sort((a, b) => (metric === 'cost' ? b.estCostUsd - a.estCostUsd : b.totalTokens - a.totalTokens));
-    const size = 112;
+    const rawSorted = [...models].sort((a, b) => (metric === 'cost' ? b.estCostUsd - a.estCostUsd : b.totalTokens - a.totalTokens));
+    let sorted = rawSorted;
+    if (rawSorted.length > DONUT_MAX_SLICES) {
+      const head = rawSorted.slice(0, DONUT_MAX_SLICES - 1);
+      const tail = rawSorted.slice(DONUT_MAX_SLICES - 1);
+      const tailTok = tail.reduce((s, m) => s + (m.totalTokens || 0), 0);
+      const tailCost = tail.reduce((s, m) => s + (m.estCostUsd || 0), 0);
+      const tailTurns = tail.reduce((s, m) => s + (m.turns || 0), 0);
+      const tailPrompt = tail.reduce((s, m) => s + (m.inputTokens || 0) + (m.cacheReadTokens || 0), 0);
+      const tailCache = tail.reduce((s, m) => s + (m.cacheReadTokens || 0), 0);
+      const allTok = Math.max(1, rawSorted.reduce((s, m) => s + (m.totalTokens || 0), 0));
+      const allCost = Math.max(1e-9, rawSorted.reduce((s, m) => s + (m.estCostUsd || 0), 0));
+      sorted = [
+        ...head,
+        {
+          name: `其他 (${tail.length} 个模型)`,
+          isOtherBucket: true,
+          totalTokens: tailTok,
+          estCostUsd: tailCost,
+          turns: tailTurns,
+          tokenShare: tailTok / allTok,
+          costShare: tailCost / allCost,
+          cacheHitRate: tailPrompt > 0 ? tailCache / tailPrompt : 0,
+        },
+      ];
+    }
+    const size = 116;
     const cx = size / 2;
     const cy = size / 2;
-    const r = 43;
-    const strokeW = 10;
+    const r = 45;
+    const strokeW = 9;
     const circ = 2 * Math.PI * r;
 
     const svgWrap = el('div', 'donut-svg-wrap');
@@ -422,13 +540,13 @@
     svg.appendChild(svgEl('circle', { cx, cy, r, fill: 'none', stroke: 'var(--heat-0)', 'stroke-width': strokeW }));
 
     let offset = 0;
-    const gapLen = sorted.length > 1 ? 2.2 : 0;
+    const gapLen = sorted.length > 1 ? 2.4 : 0;
     const legend = el('div', 'donut-legend');
 
     sorted.forEach((m) => {
       const val = metric === 'cost' ? m.estCostUsd : m.totalTokens;
       const frac = val / total;
-      const color = colorForModel(m.name);
+      const color = m.isOtherBucket ? 'var(--fg-muted)' : colorForModel(m.name);
       const segLen = Math.max(0, frac * circ - gapLen);
 
       if (segLen > 0) {
@@ -440,8 +558,8 @@
           class: 'svg-hit',
         });
         bindTooltip(seg, m.name, [
-          `Token: ${fmtTokens(m.totalTokens)} (${(m.tokenShare * 100).toFixed(1)}%)`,
-          `预估费用: ${fmtMoney(m.estCostUsd)} (${(m.costShare * 100).toFixed(1)}%)`,
+          `Token：${fmtTokens(m.totalTokens)} (${(m.tokenShare * 100).toFixed(1)}%)`,
+          `预估费用：${fmtMoney(m.estCostUsd)} (${(m.costShare * 100).toFixed(1)}%)`,
           `调用 ${m.turns} 轮 · 缓存命中 ${fmtPct(m.cacheHitRate)}`,
         ]);
         svg.appendChild(seg);
@@ -458,11 +576,14 @@
       legend.appendChild(row);
     });
 
-    const cVal = svgEl('text', { x: cx, y: cy + 2, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, fill: 'var(--fg)' });
+    const cVal = svgEl('text', {
+      x: cx, y: cy + 1, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 600,
+      'font-family': 'var(--font-mono)', fill: 'var(--fg)',
+    });
     cVal.textContent = metric === 'cost' ? fmtMoney(total) : fmtTokens(total);
     svg.appendChild(cVal);
 
-    const cLbl = svgEl('text', { x: cx, y: cy + 15, 'text-anchor': 'middle', 'font-size': 9.5, fill: 'var(--fg-muted)' });
+    const cLbl = svgEl('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--fg-muted)' });
     cLbl.textContent = metric === 'cost' ? `预估 (${currency})` : 'Token';
     svg.appendChild(cLbl);
 
@@ -535,11 +656,11 @@
       return;
     }
     const W = 680;
-    const H = 112;
-    const padL = 44;
+    const H = 128;
+    const padL = 56;
     const padR = 10;
     const padT = 14;
-    const padB = 20;
+    const padB = 24;
     const innerW = W - padL - padR;
     const innerH = H - padT - padB;
     const maxTok = Math.max(1000, ...slice.map((d) => d.totalTokens || 0));
@@ -548,13 +669,16 @@
     for (const frac of [0, 0.5, 1]) {
       const y = padT + innerH * (1 - frac);
       svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: 'var(--chart-grid)', 'stroke-width': 1 }));
-      const lbl = svgEl('text', { x: padL - 6, y: y + 3.5, 'text-anchor': 'end', 'font-size': 9.5, fill: 'var(--fg-muted)' });
+      const lbl = svgEl('text', {
+        x: padL - 8, y: y + 4, 'text-anchor': 'end', 'font-size': 11,
+        'font-family': 'var(--font-mono)', fill: 'var(--fg-muted)',
+      });
       lbl.textContent = fmtTokens(maxTok * frac);
       svg.appendChild(lbl);
     }
 
     const slotW = innerW / slice.length;
-    const barW = Math.min(22, slotW * 0.52);
+    const barW = Math.min(22, slotW * 0.50);
 
     slice.forEach((d, idx) => {
       const cx = padL + slotW * idx + slotW / 2;
@@ -568,23 +692,24 @@
         const hCache = (d.cacheReadTokens / total) * totalH;
         const hIn = Math.max(0, totalH - hOut - hCache);
         let curY = padT + innerH;
-        if (hCache > 0.4) { curY -= hCache; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hCache, rx: 1.5, fill: '#38c9c0', opacity: 0.86 })); }
-        if (hIn > 0.4) { curY -= hIn; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hIn, rx: 1.5, fill: '#5b8cff', opacity: 0.94 })); }
-        if (hOut > 0.4) { curY -= hOut; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hOut, rx: 1.5, fill: '#f0b856', opacity: 0.96 })); }
+        if (hCache > 0.4) { curY -= hCache; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hCache, rx: 1.5, fill: 'var(--jade)', opacity: 0.88 })); }
+        if (hIn > 0.4) { curY -= hIn; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hIn, rx: 1.5, fill: 'var(--accent)', opacity: 0.94 })); }
+        if (hOut > 0.4) { curY -= hOut; g.appendChild(svgEl('rect', { x, y: curY, width: barW, height: hOut, rx: 1.5, fill: 'var(--gold)', opacity: 0.96 })); }
       } else {
         g.appendChild(svgEl('rect', { x, y: padT + innerH - 2, width: barW, height: 2, rx: 1, fill: 'var(--heat-0)' }));
       }
       g.appendChild(svgEl('rect', { x: padL + slotW * idx, y: padT, width: slotW, height: innerH, fill: 'transparent' }));
       bindTooltip(g, `${d.date} 每日用量`, [
-        `总计: ${fmtTokens(total)} (${d.turns} 轮)`,
+        `总计：${fmtTokens(total)} (${d.turns} 轮)`,
         `新入 ${fmtTokens(d.inputTokens)} · 缓存 ${fmtTokens(d.cacheReadTokens)} · 输出 ${fmtTokens(d.outputTokens)}`,
-        `预估费用: ${fmtMoney(d.estCostUsd)}`,
+        `预估费用：${fmtMoney(d.estCostUsd)}`,
       ]);
       svg.appendChild(g);
 
       const isToday = idx === slice.length - 1;
       const lbl = svgEl('text', {
-        x: cx, y: H - 5, 'text-anchor': 'middle', 'font-size': 9.5,
+        x: cx, y: H - 6, 'text-anchor': 'middle', 'font-size': 11,
+        'font-family': isToday ? 'var(--font-ui)' : 'var(--font-mono)',
         fill: isToday ? 'var(--fg)' : 'var(--fg-muted)',
       });
       lbl.textContent = isToday ? '今日' : d.short;
@@ -598,10 +723,10 @@
     const wrap = $(containerId);
     clearNode(wrap);
     const pct = Math.max(0, Math.min(100, Number(usedPct) || 0));
-    const size = 96;
+    const size = 100;
     const cx = size / 2;
     const cy = size / 2;
-    const r = 38;
+    const r = 40;
     const strokeW = 8;
     const circ = 2 * Math.PI * r;
     const dash = (pct / 100) * circ;
@@ -616,10 +741,13 @@
         transform: `rotate(-90 ${cx} ${cy})`,
       }));
     }
-    const tVal = svgEl('text', { x: cx, y: cy + 2, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 700, fill: 'var(--fg)' });
+    const tVal = svgEl('text', {
+      x: cx, y: cy + 2, 'text-anchor': 'middle', 'font-size': 16, 'font-weight': 600,
+      'font-family': 'var(--font-mono)', fill: 'var(--fg)',
+    });
     tVal.textContent = `${pct.toFixed(0)}%`;
     svg.appendChild(tVal);
-    const tCap = svgEl('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', 'font-size': 9.5, fill: 'var(--fg-muted)' });
+    const tCap = svgEl('text', { x: cx, y: cy + 17, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--fg-muted)' });
     tCap.textContent = caption;
     svg.appendChild(tCap);
     wrap.appendChild(svg);
@@ -633,11 +761,11 @@
       return;
     }
     const W = 400;
-    const H = 82;
-    const padL = 6;
-    const padR = 6;
+    const H = 92;
+    const padL = 8;
+    const padR = 8;
     const padT = 8;
-    const padB = 18;
+    const padB = 22;
     const innerW = W - padL - padR;
     const innerH = H - padT - padB;
     const maxV = Math.max(1, ...items.map((x) => x[valueKey] || 0));
@@ -656,7 +784,7 @@
       g.appendChild(svgEl('rect', {
         x: cx - barW / 2, y: padT + innerH - h, width: barW, height: h, rx: 2,
         fill: val > 0 ? color : 'var(--heat-0)',
-        opacity: val > 0 ? 0.85 : 1,
+        opacity: val > 0 ? 0.88 : 1,
       }));
       g.appendChild(svgEl('rect', { x: padL + slotW * i, y: padT, width: slotW, height: innerH, fill: 'transparent' }));
       const tip = tooltipFn(item);
@@ -664,7 +792,10 @@
       svg.appendChild(g);
 
       if (i % labelStep === 0 || i === items.length - 1) {
-        const t = svgEl('text', { x: cx, y: H - 4, 'text-anchor': 'middle', 'font-size': 9.5, fill: 'var(--fg-muted)' });
+        const t = svgEl('text', {
+          x: cx, y: H - 5, 'text-anchor': 'middle', 'font-size': 11,
+          'font-family': 'var(--font-mono)', fill: 'var(--fg-muted)',
+        });
         t.textContent = item[labelKey];
         svg.appendChild(t);
       }
@@ -697,8 +828,8 @@
   }
 
   function quotaToneColor(remPct, fallbackColor) {
-    if (remPct <= 10) return '#f43f5e';
-    if (remPct <= 25) return '#f0b856';
+    if (remPct <= 10) return 'var(--err-strong)';
+    if (remPct <= 25) return 'var(--gold)';
     return fallbackColor;
   }
 
@@ -756,12 +887,12 @@
     if (is5h) {
       renderSimpleDarkBars(`${prefix}-chart`, bucket.slices || [], 'label', 'tokens', baseColor, (it) => ({
         title: `${it.label}（15 分钟）`,
-        lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
+        lines: [`Token：${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估：${fmtMoney(it.estCostUsd)}`],
       }));
     } else {
       renderSimpleDarkBars(`${prefix}-chart`, bucket.slices || [], 'label', 'tokens', baseColor, (it) => ({
         title: `${it.label}（周期内日切片）`,
-        lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
+        lines: [`Token：${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估：${fmtMoney(it.estCostUsd)}`],
       }));
     }
     renderCompactModelList(`${prefix}-models`, local.exactModels || []);
@@ -815,8 +946,8 @@
       const tileItems = [];
       for (const p of pools) {
         const shortName = p.id === 'gemini' ? 'Gemini' : 'Claude / GPT';
-        if (p.bucket5h) tileItems.push({ poolId: p.id, title: `${shortName} · 5小时`, bucket: p.bucket5h, color: '#5b8cff' });
-        if (p.bucketWeekly) tileItems.push({ poolId: p.id, title: `${shortName} · 周额度`, bucket: p.bucketWeekly, color: '#32d583' });
+        if (p.bucket5h) tileItems.push({ poolId: p.id, title: `${shortName} · 5小时`, bucket: p.bucket5h, color: 'var(--accent)' });
+        if (p.bucketWeekly) tileItems.push({ poolId: p.id, title: `${shortName} · 周额度`, bucket: p.bucketWeekly, color: 'var(--jade)' });
       }
 
       for (const item of tileItems) {
@@ -853,8 +984,8 @@
       const pool = pools.find((p) => p.id === activePool) || pools[0];
       $('q5-title').textContent = `${pool.name} · 5 小时`;
       $('q7-title').textContent = `${pool.name} · 周额度`;
-      if (pool.bucket5h) renderQuotaBucketCard('q5', pool.bucket5h, data.generatedAt, '#5b8cff', true);
-      if (pool.bucketWeekly) renderQuotaBucketCard('q7', pool.bucketWeekly, data.generatedAt, '#32d583', false);
+      if (pool.bucket5h) renderQuotaBucketCard('q5', pool.bucket5h, data.generatedAt, 'var(--accent)', true);
+      if (pool.bucketWeekly) renderQuotaBucketCard('q7', pool.bucketWeekly, data.generatedAt, 'var(--jade)', false);
       return;
     }
 
@@ -893,21 +1024,31 @@
     $('q7-turns').textContent = String(w7.turns);
     $('q5-peak').textContent = `历史 5h 峰值 ${fmtTokens(w5.historicalPeakTokens)} (${fmtMoney(w5.historicalPeakCostUsd)})`;
     $('q7-peak').textContent = `历史 7 天峰值 ${fmtTokens(w7.historicalPeakTokens)} (${fmtMoney(w7.historicalPeakCostUsd)})`;
-    renderQuotaRing('q5-ring', est5Tok > 0 ? (w5.totalTokens / est5Tok) * 100 : 0, '较峰值', '#5b8cff');
-    renderQuotaRing('q7-ring', est7Tok > 0 ? (w7.totalTokens / est7Tok) * 100 : 0, '较峰值', '#32d583');
-    renderSimpleDarkBars('q5-chart', w5.slices || [], 'label', 'tokens', '#5b8cff', (it) => ({
+    renderQuotaRing('q5-ring', est5Tok > 0 ? (w5.totalTokens / est5Tok) * 100 : 0, '较峰值', 'var(--accent)');
+    renderQuotaRing('q7-ring', est7Tok > 0 ? (w7.totalTokens / est7Tok) * 100 : 0, '较峰值', 'var(--jade)');
+    renderSimpleDarkBars('q5-chart', w5.slices || [], 'label', 'tokens', 'var(--accent)', (it) => ({
       title: `${it.label}（15 分钟）`,
-      lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
+      lines: [`Token：${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估：${fmtMoney(it.estCostUsd)}`],
     }));
-    renderSimpleDarkBars('q7-chart', w7.daily || [], 'label', 'tokens', '#32d583', (it) => ({
+    renderSimpleDarkBars('q7-chart', w7.daily || [], 'label', 'tokens', 'var(--jade)', (it) => ({
       title: `${it.label}`,
-      lines: [`Token: ${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估: ${fmtMoney(it.estCostUsd)}`],
+      lines: [`Token：${fmtTokens(it.tokens)} (${it.turns} 轮)`, `预估：${fmtMoney(it.estCostUsd)}`],
     }));
     renderCompactModelList('q5-models', w5.exactModels || []);
     renderCompactModelList('q7-models', w7.exactModels || []);
   }
 
   // ==================== TAB 3: SESSIONS & CONTEXT ====================
+  function setSessionsRange(rangeKey, { render = true } = {}) {
+    activeSessionsRange = RANGE_LABELS[rangeKey] ? rangeKey : 'allTime';
+    for (const btn of document.querySelectorAll('[data-sessions-range]')) {
+      const on = btn.getAttribute('data-sessions-range') === activeSessionsRange;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', String(on));
+    }
+    if (render && lastData) renderSessionsTab(lastData);
+  }
+
   function visibleConversations(data) {
     const all = data.conversations || [];
     if (showSubagents) return all;
@@ -930,11 +1071,11 @@
       return;
     }
     const W = 680;
-    const H = 104;
-    const padL = 44;
+    const H = 114;
+    const padL = 60;
     const padR = 12;
     const padT = 10;
-    const padB = 20;
+    const padB = 22;
     const innerW = W - padL - padR;
     const innerH = H - padT - padB;
     const maxVal = Math.max(1000, ...series.map((p) => p.contextTokens || 0));
@@ -944,7 +1085,10 @@
     for (const frac of [0, 0.5, 1]) {
       const y = padT + innerH * (1 - frac);
       svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: 'var(--chart-grid)', 'stroke-width': 1 }));
-      const lbl = svgEl('text', { x: padL - 6, y: y + 3.5, 'text-anchor': 'end', 'font-size': 9.5, fill: 'var(--fg-muted)' });
+      const lbl = svgEl('text', {
+        x: padL - 8, y: y + 4, 'text-anchor': 'end', 'font-size': 11,
+        'font-family': 'var(--font-mono)', fill: 'var(--fg-muted)',
+      });
       lbl.textContent = fmtTokens(niceMax * frac);
       svg.appendChild(lbl);
     }
@@ -958,7 +1102,7 @@
     if (pts.length >= 2) {
       const lineD = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
       svg.appendChild(svgEl('path', {
-        d: lineD, fill: 'none', stroke: '#5b8cff', 'stroke-width': 2,
+        d: lineD, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.8,
         'stroke-linejoin': 'round', 'stroke-linecap': 'round',
       }));
     }
@@ -968,21 +1112,21 @@
       const dot = svgEl('circle', {
         cx: x.toFixed(1), cy: y.toFixed(1),
         r: isCp ? 4 : (pts.length <= 24 ? 2.6 : 1.9),
-        fill: isCp ? '#f0b856' : '#82abff',
+        fill: isCp ? 'var(--gold)' : 'var(--accent-ink)',
         class: 'svg-hit',
       });
       bindTooltip(dot, `第 ${p.turn} 轮${isCp ? ' · 压缩后' : ''}`, [
-        `模型: ${p.model || '-'}`,
-        `上下文: ${fmtTokens(p.contextTokens)} (新入 ${fmtTokens(p.inputTokens)} / 缓 ${fmtTokens(p.cacheReadTokens)})`,
-        `输出: ${fmtTokens(p.outputTokens)} · ${fmtMoney(p.estCostUsd)}${p.durationSec ? ` · ${fmtDuration(p.durationSec)}` : ''}`,
+        `模型：${p.model || '-'}`,
+        `上下文：${fmtTokens(p.contextTokens)} (新入 ${fmtTokens(p.inputTokens)} / 缓 ${fmtTokens(p.cacheReadTokens)})`,
+        `输出：${fmtTokens(p.outputTokens)} · ${fmtMoney(p.estCostUsd)}${p.durationSec ? ` · ${fmtDuration(p.durationSec)}` : ''}`,
       ]);
       svg.appendChild(dot);
     }
 
-    const x1 = svgEl('text', { x: padL, y: H - 4, 'font-size': 9.5, fill: 'var(--fg-muted)' });
+    const x1 = svgEl('text', { x: padL, y: H - 5, 'font-size': 11, fill: 'var(--fg-muted)' });
     x1.textContent = `第 ${series[0].turn} 轮`;
     svg.appendChild(x1);
-    const x2 = svgEl('text', { x: W - padR, y: H - 4, 'text-anchor': 'end', 'font-size': 9.5, fill: 'var(--fg-muted)' });
+    const x2 = svgEl('text', { x: W - padR, y: H - 5, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--fg-muted)' });
     x2.textContent = `第 ${series[series.length - 1].turn} 轮`;
     svg.appendChild(x2);
 
@@ -1046,10 +1190,14 @@
       renderContextCurve([]);
     }
 
-    // Ranking list
+    // Ranking list (range-aware)
     const wrap = $('rank-list');
     clearNode(wrap);
-    const allTotal = data.conversations || [];
+    const rangeStats = data.summary && data.summary[activeSessionsRange];
+    const rLabel = RANGE_LABELS[activeSessionsRange] || '累计';
+    const allTotal = (rangeStats && Array.isArray(rangeStats.conversationRanks))
+      ? rangeStats.conversationRanks
+      : (data.conversations || []);
     const baseList = showSubagents ? allTotal : allTotal.filter((c) => !c.isSubagent);
     const subCount = allTotal.length - allTotal.filter((c) => !c.isSubagent).length;
     const q = searchQuery.trim().toLowerCase();
@@ -1057,12 +1205,15 @@
       ? baseList.filter((c) => c.title.toLowerCase().includes(q) || c.latestModel.toLowerCase().includes(q))
       : baseList;
 
+    const subSuffix = subCount > 0
+      ? (showSubagents ? `（含 ${subCount} 子代理）` : `（已隐藏 ${subCount} 子代理）`)
+      : '';
     $('rank-count').textContent = q
-      ? `匹配 ${filtered.length} / ${baseList.length}`
-      : (showSubagents ? `共 ${baseList.length}（含 ${subCount} 子代理）` : `${baseList.length} 个主会话（已隐藏 ${subCount} 子代理）`);
+      ? `${rLabel} · 匹配 ${filtered.length} / ${baseList.length}`
+      : `${rLabel} · ${baseList.length} 个${showSubagents ? '会话' : '主会话'}${subSuffix}`;
 
     if (!filtered.length) {
-      wrap.appendChild(el('div', 'empty-note', q ? '没有匹配的会话' : '暂无会话记录'));
+      wrap.appendChild(el('div', 'empty-note', q ? '没有匹配的会话' : `${rLabel}内暂无会话记录`));
       return;
     }
 
@@ -1092,7 +1243,7 @@
       const fill = el('div', 'thin-bar-fill');
       const pct = activeSort === 'lastActivityMs' ? c.tokenShareAll * 100 : ((c[activeSort] || 0) / maxMetric) * 100;
       fill.style.width = `${Math.max(2, Math.min(100, pct)).toFixed(1)}%`;
-      fill.style.background = '#5b8cff';
+      fill.style.background = 'var(--accent)';
       bar.appendChild(fill);
       main.appendChild(bar);
 
@@ -1135,11 +1286,11 @@
       return;
     }
     const W = 680;
-    const H = 122;
-    const padL = 36;
+    const H = 132;
+    const padL = 40;
     const padR = 10;
     const padT = 12;
-    const padB = 20;
+    const padB = 22;
     const innerW = W - padL - padR;
     const innerH = H - padT - padB;
     const maxReq = Math.max(1, ...hourly.map((h) => Math.max(h.requests, h.totalErrors)));
@@ -1150,7 +1301,10 @@
     for (const frac of [0, 0.5, 1]) {
       const y = padT + innerH * (1 - frac);
       svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: 'var(--chart-grid)', 'stroke-width': 1 }));
-      const lbl = svgEl('text', { x: padL - 6, y: y + 3.5, 'text-anchor': 'end', 'font-size': 9.5, fill: 'var(--fg-muted)' });
+      const lbl = svgEl('text', {
+        x: padL - 8, y: y + 4, 'text-anchor': 'end', 'font-size': 11,
+        'font-family': 'var(--font-mono)', fill: 'var(--fg-muted)',
+      });
       lbl.textContent = String(Math.round(maxReq * frac));
       svg.appendChild(lbl);
     }
@@ -1161,26 +1315,29 @@
       const reqH = h.requests > 0 ? Math.max(2.5, (h.requests / maxReq) * innerH) : 1.5;
       g.appendChild(svgEl('rect', {
         x: cx - barW / 2, y: padT + innerH - reqH, width: barW, height: reqH, rx: 1.8,
-        fill: h.requests > 0 ? '#5b8cff' : 'var(--heat-0)',
+        fill: h.requests > 0 ? 'var(--accent)' : 'var(--heat-0)',
         opacity: h.requests > 0 ? 0.88 : 1,
       }));
       if (h.totalErrors > 0) {
         const errH = Math.max(3, (h.totalErrors / maxReq) * innerH);
         g.appendChild(svgEl('rect', {
           x: cx - barW / 2, y: padT + innerH - errH, width: barW, height: errH, rx: 1.8,
-          fill: '#ff647c', opacity: 0.96,
+          fill: 'var(--err)', opacity: 0.96,
         }));
       }
       g.appendChild(svgEl('rect', { x: padL + slotW * i, y: padT, width: slotW, height: innerH, fill: 'transparent' }));
       bindTooltip(g, `${h.label} – ${String((h.hour + 1) % 24).padStart(2, '0')}:00`, [
-        `请求次数: ${h.requests} 轮 · 平均耗时 ${fmtDuration(h.avgDurationSec)}`,
-        `错误 / 重试: ${h.errors} 失败 + ${h.retries} 重试`,
-        `Token 消耗: ${fmtTokens(h.tokens)}`,
+        `请求次数：${h.requests} 轮 · 平均耗时 ${fmtDuration(h.avgDurationSec)}`,
+        `错误 / 重试：${h.errors} 失败 + ${h.retries} 重试`,
+        `Token 消耗：${fmtTokens(h.tokens)}`,
       ]);
       svg.appendChild(g);
 
       if (i % 3 === 0 || i === 23) {
-        const t = svgEl('text', { x: cx, y: H - 5, 'text-anchor': 'middle', 'font-size': 9.5, fill: 'var(--fg-muted)' });
+        const t = svgEl('text', {
+          x: cx, y: H - 5, 'text-anchor': 'middle', 'font-size': 11,
+          'font-family': 'var(--font-mono)', fill: 'var(--fg-muted)',
+        });
         t.textContent = String(h.hour).padStart(2, '0');
         svg.appendChild(t);
       }
@@ -1205,7 +1362,7 @@
         const cell = el('span', b.turns === 0 ? 'tl-cell' : (b.errors > 0 ? 'tl-cell err' : 'tl-cell ok'));
         bindTooltip(cell, `${row.family} · ${b.date}`, [
           b.turns === 0 ? '当日无调用' : `调用 ${b.turns} 次 · 错误 ${b.errors} 次`,
-          ...(b.turns > 0 ? [`Token: ${fmtTokens(b.tokens)}`] : []),
+          ...(b.turns > 0 ? [`Token：${fmtTokens(b.tokens)}`] : []),
         ]);
         cells.appendChild(cell);
       }
@@ -1299,9 +1456,9 @@
     }
 
     // Daily Error Bars
-    renderSimpleDarkBars('daily-err-chart', te.dailyErrors || [], 'short', 'total', '#ff647c', (it) => ({
+    renderSimpleDarkBars('daily-err-chart', te.dailyErrors || [], 'short', 'total', 'var(--err)', (it) => ({
       title: `${it.date} 错误统计`,
-      lines: [`总计: ${it.total} 次`, `响应失败 ${it.responseErrors} · 重试异常 ${it.retries}`],
+      lines: [`总计：${it.total} 次`, `响应失败 ${it.responseErrors} · 重试异常 ${it.retries}`],
     }));
 
     // Exact-Second Recent Error Log
@@ -1406,8 +1563,10 @@
 
       const bar = el('div', 'alert-item-bar');
       const fill = el('div', 'alert-item-fill');
-      fill.style.width = '0%';
-      fill.style.background = item.tier === 0 ? '#f43f5e' : (isCrit ? '#ff647c' : '#f0b856');
+      const targetRatio = Math.max(item.tier === 0 ? 0 : 0.02, Math.min(1, item.remPct / 100));
+      const isStatic = document.documentElement.getAttribute('data-static') === '1';
+      fill.style.background = item.tier === 0 ? 'var(--err-strong)' : (isCrit ? 'var(--err)' : 'var(--gold)');
+      fill.style.transform = `scaleX(${isStatic ? targetRatio.toFixed(4) : '0'})`;
       bar.appendChild(fill);
       card.appendChild(bar);
 
@@ -1420,10 +1579,11 @@
       card.appendChild(foot);
       wrap.appendChild(card);
 
-      // Animate progress fill smoothly after mount
-      requestAnimationFrame(() => {
-        fill.style.width = `${Math.max(item.tier === 0 ? 0 : 2, Math.min(100, item.remPct)).toFixed(1)}%`;
-      });
+      if (!isStatic) {
+        requestAnimationFrame(() => {
+          fill.style.transform = `scaleX(${targetRatio.toFixed(4)})`;
+        });
+      }
     }
 
     const backdrop = $('quota-alert-backdrop');
@@ -1529,6 +1689,9 @@
   function renderAll(data) {
     lastData = data;
     hideTooltip();
+    // Seed stable model colors from all-time exactModels so cross-tab dot encoding stays consistent
+    const allModels = data?.summary?.allTime?.exactModels || [];
+    for (const m of allModels) colorForModel(m.name);
     if (activeTab === 'overview') renderOverview(data);
     else if (activeTab === 'quota') renderQuotaTab(data);
     else if (activeTab === 'sessions') renderSessionsTab(data);
@@ -1536,7 +1699,7 @@
     evaluateQuotaAlerts(data);
 
     if (data.pluginMeta) {
-      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.1.4';
+      const ver = data.pluginMeta.version ? `v${data.pluginMeta.version}` : 'v2.2.0';
       const sha = data.pluginMeta.installedShort ? ` (${data.pluginMeta.installedShort})` : '';
       $('plugin-ver').textContent = `${ver}${sha}`;
     }
@@ -2125,6 +2288,13 @@
     bindSegmented('range', (val) => {
       activeRange = val || 'allTime';
       if (lastData) renderOverview(lastData);
+    });
+    bindSegmented('sessions-range', (val) => {
+      setSessionsRange(val || 'allTime');
+    });
+    $('btn-ov-sessions-all').addEventListener('click', () => {
+      setSessionsRange(activeRange, { render: false });
+      switchTab('sessions');
     });
     bindSegmented('model-view', (val) => {
       activeModelView = val || 'exact';

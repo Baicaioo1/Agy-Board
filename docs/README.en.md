@@ -12,7 +12,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p align="center">
-  <a href="https://github.com/Baicaioo1/Agy-Board/releases"><img src="https://img.shields.io/badge/version-v2.1.4-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.1.4" /></a>
+  <a href="https://github.com/Baicaioo1/Agy-Board/releases"><img src="https://img.shields.io/badge/version-v2.2.0-5b8cff?style=flat-square&labelColor=0f172a" alt="Version v2.2.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D18-32d583?style=flat-square&logo=node.js&logoColor=white&labelColor=0f172a" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/runtime%20deps-0-38c9c0?style=flat-square&labelColor=0f172a" alt="0 Runtime Dependencies" />
   <img src="https://img.shields.io/badge/policy-Zero%20CDP%20·%20Read--Only-a78bfa?style=flat-square&labelColor=0f172a" alt="Compliant" />
@@ -118,6 +118,11 @@ One-click in-panel **Hot Update** pulls directly over zero-auth public HTTPS (`r
 > Auto-synced from `CHANGELOG.md` via GitHub Actions.
 
 <!-- AUTO:RELEASES:START -->
+### v2.2.0 — 2026-12-29
+- **Refined Smoked-Graphite & Frosted Alabaster UI Redesign**: Kept tactile frosted-glass surfaces (`backdrop-filter`) while removing purple/teal ambient glows and SVG noise; introduced neutral graphite (dark) and alabaster (light) palettes, a flat cobalt 3-bar logo, strict 4px spacing with nested radii, unified 16px/1.5-stroke icons, crisp CJK + monospace (`--font-mono`) typography, and cross-tab consistent theme-aware chart colors.
+- **Compact Overview with Collapsible Models & Top 5 Sessions**: Collapsed **各模型使用数据** to top 4 models by default with an inline expand/collapse toggle and aggregated tail models (`其他`) in dual distribution donuts; added a compact **会话消耗排行** Top 5 preview card synced to Overview's selected period with one-click jump to **会话排行**.
+- **Period-Scoped Session Rankings (`5h` / `今日` / `7天` / `30天` / `累计`)**: Added per-period `conversationRanks` aggregation in `parser.mjs` (zero extra I/O) and a dedicated period selector + clean filter/sort toolbar in the **会话排行** tab, covered by expanded unit tests (14/14 passing) and refreshed 2x screenshots.
+
 ### v2.1.4 — 2026-12-27
 - **Incremental Transcript Parser & Atomic Updater Rollback**: Replaced full-file transcript reads (removing the 64 MB cap) with 64 KiB streaming incremental parsing, `ino`/truncation reset, and fast pre-filtering; added reverse-order rollback on updater write failures, `main`-branch/clean-tree checks in `fetchFilesViaLocalRepo`, and parallel raw HTTPS downloads before `gh` fallback.
 - **Security, Stability & DST Fixes**: Added write-token guards on `/api/update/apply`, `/api/quota/login`, and `/api/quota/open-terminal`; fixed local-calendar DST heatmap continuity, UTF-16 surrogate-pair `.pbtxt` unescaping, epoch-0/NaN pricing guards, fail-fast `EADDRINUSE` exit, and UI fetch/tab-render races.
@@ -131,11 +136,6 @@ One-click in-panel **Hot Update** pulls directly over zero-auth public HTTPS (`r
 - **Fix Light-Mode Theme Transition Flash & Active Pill Contrast**: Wrapped `applyTheme()` with a `.theme-switching` transition guard and layout flush so switching dark → light never flashes white-on-white active tabs/segments; sharpened light-mode `--fg-2` / `--fg-muted` tokens and added subtle ring elevation on active `.nav-tab` and `.seg-btn` pills.
 - **Deterministic Unclipped 2x README Screenshots**: Upgraded `scripts/capture-screenshots.mjs` to drive headless Chrome directly over CDP (`static=1`, awaiting rendered DOM/fonts and exact panel `opacity === '1'`, dynamically sizing each shot to full `.shell` height), eliminating the washed-out mid-fade `overview-light.png` and bottom card cutoffs across `overview`, `sessions`, and `timing`.
 - **Docs Sync**: Updated stale `45s` polling references in `README.md`, `docs/README.en.md`, and dark/light architecture SVGs to match adaptive polling.
-
-### v2.1.1 — 2026-12-21
-- **Fix Windows 15-Minute Terminal Flash (`auto_updater.go`)**: Scoped official `AGY_CLI_DISABLE_AUTO_UPDATE=true` solely to sidecar-spawned `agy` child processes (`usage --json`, `login --status`, `login`), preventing `agy.exe`'s built-in 15-minute background updater from spawning an unhidden Windows Terminal window without touching user shell profiles or `settings.json`.
-- **Eliminate `cli-*.log` Disk Accumulation**: Passes official `--log-file` (`/dev/null` on macOS/Linux; single truncated `agy-quota-poll.log` inside the sidecar data directory on Windows) to background `agy` invocations, with automatic retry fallback for older CLI versions that do not support `--log-file`.
-- **Adaptive Demand-Driven Quota Polling**: Replaced fixed 45-second 24/7 polling with lightweight local transcript `stat` change detection (`getLocalActivitySig()`): 60s when panel is open with new usage, 3m when panel is open idle or during active background coding, 15m when completely idle, and paused in the background when `agy` CLI is not installed or signed out.
 
 Full history → [CHANGELOG.md](../CHANGELOG.md)
 <!-- AUTO:RELEASES:END -->

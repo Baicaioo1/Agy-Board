@@ -62,7 +62,7 @@ let scanner = null;
 let updater = null;
 let quotaMonitor = null;
 let readInstallMeta = () => ({ repo: '', branch: 'main', installedCommit: '' });
-let readInstalledVersion = () => '2.1.4';
+let readInstalledVersion = () => '2.2.0';
 
 function shutdown(code = 0) {
   if (shuttingDown) return;
